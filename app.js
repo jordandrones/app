@@ -155,7 +155,29 @@
         if (!Object.keys(changed).length) return bad("ما غيّرت شي."); for (const [k, v] of Object.entries(changed)) { const e = J.siteField(def.fields[k], v)[1]; if (e) return bad(e, k); }
         await api.put("/site", { section: sec, id: id === "new" ? undefined : id, fields: changed }); delete S.forms[fid]; await loadSite(); toast("انحفظ على الموقع"); def.list ? up() : render();
       }),
+      sec === "pilots" && idCard(cur),
       def.remove && id !== "new" && h("button", { class: "link danger", onclick: async () => { if (!confirm("بدك تحذف هالعنصر من الموقع؟ ما بيرجع.")) return; try { await api.put("/site/remove", { section: sec, id }); await loadSite(); toast("انحذف"); up(); } catch (e) { siteFail(e); } } }, "احذف من الموقع")];
+  }
+  /** A pilot's ID card: private, admin only, shown through a link that stops working after a minute. */
+  function idCard(pilot) {
+    const box = h("div", { class: "card pad stack" }), view = h("div"); let hide;
+    const paint = (x) => {
+      clearTimeout(hide); view.replaceChildren();
+      const busy = async (b, fn) => { const bs = box.querySelectorAll("button, input"); bs.forEach((i) => { i.disabled = true; }); try { await fn(); } catch (e) { siteFail(e); } bs.forEach((i) => { i.disabled = false; }); };
+      const refresh = async () => paint((await api.get("/ids")).ids[pilot.id]);
+      box.replaceChildren(h("b", null, "الهوية"), dim(x ? "محفوظة بمكان خاص. ما بتظهر على الموقع ولا للموظفين." : "ما في هوية محفوظة لهالطيار."),
+        x ? h("button", { class: "btn2", type: "button", onclick: (ev) => busy(ev, async () => {
+          const r = await api.post("/ids/view", { pilot: pilot.id }); clearTimeout(hide);
+          view.replaceChildren(r.pdf ? h("a", { class: "btn2", href: r.url, target: "_blank", rel: "noopener noreferrer" }, "افتح ملف الـ PDF") : h("img", { class: "idimg", src: r.url, alt: "هوية " + (pilot.nameAr || pilot.name) }), dim("بتختفي لحالها بعد دقيقة."));
+          hide = setTimeout(() => view.replaceChildren(), r.seconds * 1000);
+        }) }, "اعرض الهوية") : "", view,
+        picker(x ? "بدّل الهوية" : "+ ارفع الهوية", false, "image/*,application/pdf", ([file]) => busy(null, async () => {
+          toast("عم بنرفع الهوية…"); const name = await api.upload(file.type === "application/pdf" ? file : await photo(file), pilot.id); await api.post("/ids/done", { pilot: pilot.id, name }); await refresh(); toast("انحفظت الهوية");
+        })),
+        x ? h("button", { class: "link danger", type: "button", onclick: (ev) => { if (confirm("بدك تحذف هوية " + (pilot.nameAr || pilot.name) + "؟ ما بترجع.")) busy(ev, async () => { await api.put("/ids/remove", { pilot: pilot.id }); await refresh(); toast("انحذفت الهوية"); }); } }, "احذف الهوية") : "");
+    };
+    box.append(dim("لحظة…")); api.get("/ids").then((r) => paint(r.ids[pilot.id]), (e) => e.status === 401 ? leave(errText(e)) : box.replaceChildren(dim(errText(e))));
+    return box;
   }
   function galleryAdd() {
     const al = h("select", { id: "g-al", class: "fld" }, J.ALBUMS.map((a) => h("option", { value: a }, a))); al.value = S.album || J.ALBUMS[0]; al.addEventListener("change", () => { S.album = al.value; });

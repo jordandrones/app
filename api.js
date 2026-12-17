@@ -25,11 +25,11 @@
     password: async (email, password) => keep(await auth("token?grant_type=password", { email, password })),
     async signOut() { const t = session && session.access; store(null); if (t) await auth("logout?scope=local", {}, t).catch(() => {}); },
     get: (p) => user("GET", p), post: (p, b) => user("POST", p, b), put: (p, b) => user("PUT", p, b),
-    /** Sends one file straight to storage, with progress. */
-    upload: async (file) => {
-      const t = await user("POST", "/site/upload", { type: file.type, size: file.size });
+    /** Sends one file straight to storage. Give a pilot to store it as that pilot's private ID. */
+    upload: async (file, pilot) => {
+      const t = await user("POST", pilot ? "/ids/upload" : "/site/upload", { type: file.type, size: file.size, pilot });
       await new Promise((ok, no) => { const x = new XMLHttpRequest(); x.open("PUT", t.upload); x.setRequestHeader("Content-Type", file.type); x.setRequestHeader("cache-control", "max-age=31536000"); x.onload = () => x.status < 300 ? ok() : no(new ApiError(x.status, { error: "invalid", message: x.status === 413 ? "الملف أكبر من المسموح. ارفع الفيديو على يوتيوب أو فيمو وضيف رابطه." : "ما انرفع الملف. جرّب مرة تانية." })); x.onerror = () => no(new ApiError(0, { error: "network" })); x.send(file); });
-      return t.url;
+      return pilot ? t.name : t.url;
     },
     open: (p, b) => call(FN + p, "POST", b),
   };
