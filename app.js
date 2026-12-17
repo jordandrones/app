@@ -1,0 +1,188 @@
+(function () {
+  const J = window.JD, api = window.JDApi, root = document.getElementById("app"), live = document.getElementById("live");
+  const fresh = () => ({ me: null, items: [], site: null, loaded: false, error: "", at: 0, forms: {}, sig: "", busy: false, mail: "", sent: false });
+  let S = fresh(), epoch = 0;
+  const local = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, keep = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* quota */ } };
+  // Customer text only ever becomes text nodes, never markup.
+  function h(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) { if (v === null || v === undefined || v === false) continue; if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (k === "value") e.value = v; else e.setAttribute(k, v === true ? "" : v); }
+    for (const c of kids.flat(4)) if (c !== null && c !== undefined && c !== false) e.append(c); return e;
+  }
+  const P = { home: "M3 11l9-8 9 8v10h-6v-6H9v6H3z", inbox: "M3 13h5l2 3h4l2-3h5M3 13l3-9h12l3 9v7H3z", plus: "M12 5v14M5 12h14", out: "M15 21h4a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-4M8 17l-5-5 5-5M3 12h12", back: "M9 18l6-6-6-6", sync: "M20 11a8 8 0 1 0-2 6M20 5v6h-6", site: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18", staff: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M17 4a4 4 0 0 1 0 7M19 15a6 6 0 0 1 3 6" };
+  function icon(n) { const N = "http://www.w3.org/2000/svg", s = document.createElementNS(N, "svg"), p = document.createElementNS(N, "path"); for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: 22, height: 22, fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) s.setAttribute(k, v); p.setAttribute("d", P[n]); s.append(p); return s; }
+  let tt; const toast = (m) => { live.textContent = m; live.className = "toast on"; clearTimeout(tt); tt = setTimeout(() => { live.className = "toast"; }, 3500); };
+  const errText = (e) => e.say || (e.code === "suspended" ? "حسابك موقوف. احكي مع المدير." : e.code === "network" ? "ما في اتصال بالسيرفر. تأكد من الإنترنت وجرّب مرة تانية." : e.code === "invalid_credentials" || e.code === "invalid_grant" ? "الإيميل أو كلمة السر غلط." : e.code === "otp_expired" ? "الكود غلط أو خلصت مدته." : e.status === 429 ? "محاولات كتيرة. استنى شوي وجرّب مرة تانية." : e.status === 403 ? "صلاحيتك ما بتسمح بهالخطوة." : e.status === 401 ? "انتهت الجلسة. سجّل دخولك مرة تانية." : "صار خطأ بالسيرفر (" + (e.status || "؟") + "). جرّب بعد شوي.");
+  const route = () => (location.hash.slice(2) || "home").split("/").map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
+  const go = (...p) => { location.hash = "#/" + p.map(encodeURIComponent).join("/"); };
+  const role = () => S.me && S.me.role, isStaff = () => role() && role() !== "customer";
+  const KINDS = () => role() === "admin" ? ["booking", "service", "message", "academy"] : role() === "academy" ? ["academy", "booking"] : ["booking", "service", "message"];
+  const PUBLIC = ["academy", "student"];
+
+  async function load(quiet) {
+    if (S.busy || !api.signedIn()) return; const my = epoch; S.busy = true; const had = S.loaded ? new Set(S.items.map((x) => x.id)) : null;
+    try {
+      const me = await api.get("/me"); const r = await api.get(me.role === "customer" ? "/my/bookings" : "/requests"); if (my !== epoch) return;
+      S.me = me; S.items = r.items.map((x) => (x.title ? x : { ...x, name: J.str(x.raw.name), title: J.serviceLabel(x.raw.service) })); S.loaded = true; S.error = ""; S.at = Date.now();
+      const news = had && me.role !== "customer" ? S.items.filter((x) => !had.has(x.id) && x.raw.addedBy !== me.email) : [];
+      if (news.length) toast(news.length === 1 ? "وصل " + J.KINDS[news[0].kind] + " من " + news[0].name : "وصل " + news.length + " طلبات جديدة");
+    } catch (e) { if (my !== epoch) return; if (e.status === 401 || e.code === "suspended") return leave(errText(e), e.code === "suspended" || isStaff()); S.error = errText(e); } finally { if (my === epoch) S.busy = false; }
+    const sig = JSON.stringify([S.me, S.items, S.error]), changed = sig !== S.sig; S.sig = sig;
+    if (!["book", "staff", "site", ...PUBLIC].includes(route()[0]) && (changed || !quiet)) render();
+  }
+  function leave(msg, staff = isStaff()) { epoch++; const p = api.signOut(); S = fresh(); history.replaceState(null, "", msg ? (staff ? "#/login/staff" : "#/login") : "#/home"); render(); if (msg) toast(msg); return p; }
+
+  const back = (to) => h("button", { class: "link back", type: "button", onclick: to || (() => go("home")) }, icon("back"), "رجوع");
+  const H1 = (t) => h("h1", { tabindex: -1 }, t), dim = (t) => h("p", { class: "dim" }, t);
+  /** Form helper: keeps typed values across redraws and shows one error next to the button. */
+  function form(id, defaults, submitText, build, onsubmit) {
+    const f = (S.forms[id] ??= structuredClone(defaults)), err = h("p", { class: "err", role: "alert", hidden: true }), btn = h("button", { class: "btn", type: "submit" }, submitText);
+    const wrap = (k, l, el, cls) => { el.id = "f-" + k; el.classList.add("fld"); el.addEventListener("input", () => { f[k] = el.value; el.removeAttribute("aria-invalid"); err.hidden = true; }); return h("div", { class: cls }, h("label", { for: el.id }, l), el); };
+    const F = { f, inp: (k, l, p, cls) => wrap(k, l, h("input", { value: f[k], autocomplete: "off", ...p }), cls), area: (k, l) => wrap(k, l, h("textarea", { value: f[k], rows: 3 })), sel: (k, l, opts, ph, cls) => { const e = h("select", k.startsWith("time") ? { dir: "ltr" } : null, ph && h("option", { value: "" }, ph), opts.map(([v, t]) => h("option", { value: v }, t))); e.value = f[k]; return wrap(k, l, e, cls); } };
+    const bad = (msg, field) => { err.textContent = msg; err.hidden = false; const el = field && document.getElementById("f-" + field); if (el) { el.setAttribute("aria-invalid", "true"); el.focus(); } };
+    return h("form", { class: "grid", novalidate: true, onsubmit: async (ev) => {
+      ev.preventDefault(); if (btn.disabled) return; btn.disabled = true; btn.textContent = "لحظة…"; err.hidden = true;
+      try { await onsubmit(f, bad); } catch (e) { if (e.status === 401 && api.signedIn() === false && S.me) return leave(errText(e)); bad(e.code === "network" && id === "book" ? "انقطع الاتصال. شوف حجوزاتك قبل ما تعيد، ممكن يكون انحفظ." : errText(e), e.field); }
+      finally { btn.disabled = false; btn.textContent = submitText; }
+    } }, build(F), err, btn);
+  }
+
+  // ---- Visitors
+  const brand = () => h("div", { class: "brand", dir: "ltr" }, h("b", null, "JD"), " JORDAN DRONES");
+  const choice = (t, s, to) => h("button", { class: "card choice", onclick: to }, h("b", null, t), h("span", null, s));
+  const landing = () => [brand(), H1("كيف منقدر نساعدك؟"), choice("احجز خدمة", "تصوير، مسح، فحص أو عرض درون. الدخول بالإيميل.", () => go("login")), choice("الأكاديمية", "سجّل بدورة بدون إيميل أو كلمة سر.", () => go("academy")), h("button", { class: "link", onclick: () => go("login", "staff") }, "دخول الموظفين")];
+  function login(staff) {
+    const done = async () => { S.sent = false; S.forms = {}; history.replaceState(null, "", "#/home"); await load(); render(); };
+    if (staff) return [back(), H1("دخول الموظفين"), dim("الإيميل وكلمة السر اللي أعطاك إياهم المدير."), form("pw", { email: S.mail, password: "" }, "تسجيل الدخول", (F) => [F.inp("email", "الإيميل", { type: "email", dir: "ltr", autocomplete: "username" }), F.inp("password", "كلمة السر", { type: "password", dir: "ltr", autocomplete: "current-password" })], async (f, bad) => { if (!J.validEmail(f.email)) return bad("اكتب إيميل صحيح.", "email"); if (!f.password) return bad("اكتب كلمة السر.", "password"); await api.password(f.email.trim(), f.password); await done(); })];
+    if (S.sent) return [back(() => { S.sent = false; render(); }), H1("اكتب الكود"), dim("بعتنالك كود على " + S.mail + "."), form("code", { code: "" }, "دخول", (F) => F.inp("code", "الكود", { inputmode: "numeric", dir: "ltr", autocomplete: "one-time-code", maxlength: 10 }), async (f, bad) => { const c = f.code.replace(/\D/g, ""); if (c.length < 6) return bad("اكتب الكود كامل.", "code"); await api.verifyCode(S.mail, c); await done(); })];
+    return [back(), H1("ادخل بإيميلك"), dim("بنبعتلك كود على إيميلك. ما في كلمة سر."), form("mail", { email: S.mail }, "ابعت الكود", (F) => F.inp("email", "الإيميل", { type: "email", dir: "ltr", autocomplete: "email" }), async (f, bad) => { if (!J.validEmail(f.email)) return bad("اكتب إيميل صحيح.", "email"); S.mail = f.email.trim().toLowerCase(); await api.sendCode(S.mail); S.sent = true; S.forms.code = null; delete S.forms.code; render(); })];
+  }
+  function academy() {
+    const mine = local("jd-student", []);
+    return [back(), H1("التسجيل بالأكاديمية"), dim("بدون حساب. منتواصل معك على هاتفك لتأكيد الموعد والسعر."), mine.length > 0 && h("button", { class: "link", onclick: () => go("student", mine[0]) }, "شوف حالة تسجيلك"),
+      form("enroll", { courseCode: "", name: "", phone: "", experience: "none", message: "" }, "سجّلني", (F) => [F.sel("courseCode", "الدورة *", J.COURSES.map((c) => [c, c]), "اختار دورة…"), F.inp("name", "الاسم *", { autocomplete: "name" }), F.inp("phone", "رقم الهاتف *", { type: "tel", dir: "ltr", placeholder: "07X XXX XXXX", autocomplete: "tel" }), F.sel("experience", "خبرتك", Object.entries(J.EXPERIENCE)), F.area("message", "ملاحظات")], async (f) => { const r = await api.open("/academy/enroll", f); keep("jd-student", [r.token, ...local("jd-student", [])].slice(0, 10)); delete S.forms.enroll; go("student", r.token); })];
+  }
+  function student(token) {
+    const box = h("div", { class: "card pad" }, dim("لحظة…"));
+    api.open("/academy/status", { token }).then((r) => box.replaceChildren(h("b", null, "دورة " + r.course), " ", chip(r.status)), (e) => box.replaceChildren(dim(e.status === 404 ? "هالرابط مش صحيح." : errText(e))));
+    return [back(), H1("تسجيلك بالأكاديمية"), box, dim("هالصفحة خاصة فيك. احفظ رابطها لترجعلها من جهاز تاني."), h("button", { class: "btn2", onclick: async () => { try { await navigator.clipboard.writeText(location.href); toast("انتسخ الرابط"); } catch { toast("انسخ الرابط من شريط العنوان"); } } }, "انسخ الرابط"), choice("دورة تانية", "سجّل بدورة إضافية.", () => go("academy"))];
+  }
+
+  // ---- Shared by customers and staff
+  const chip = (s) => h("span", { class: "chip s-" + s }, J.STATUS[s] || s);
+  function row(x) {
+    const when = x.kind === "booking" ? J.dateText(x.raw.date) + (J.str(x.raw.time) ? "، " + J.str(x.raw.time) : "") : "";
+    return h("button", { class: "row", onclick: () => go("item", x.id) }, h("span", { class: "grow" }, h("span", { class: "name" }, isStaff() ? x.name : x.title), isStaff() && h("span", { class: "sub" }, J.KINDS[x.kind] + ": " + x.title), when && h("span", { class: "sub" }, when)), h("span", { class: "side" }, chip(x.status), h("span", { class: "time" }, J.ago(x.created))));
+  }
+  const list = (xs, empty) => !S.loaded ? h("p", { class: "card pad dim" }, "عم بنحمّل…") : xs.length ? h("div", { class: "card" }, xs.map(row)) : h("p", { class: "card pad dim" }, empty);
+  const oops = () => S.error && h("div", { class: "err", role: "alert" }, S.error, h("button", { class: "link", onclick: () => load() }, "جرّب مرة تانية"));
+  const top = (sub, t) => h("header", null, h("div", { class: "grow" }, sub && dim(sub), H1(t)), h("button", { class: "ic", "aria-label": "حدّث", onclick: () => load() }, icon("sync")), h("button", { class: "ic", "aria-label": "تسجيل الخروج", onclick: () => leave() }, icon("out")));
+  const upcoming = () => { const t = J.iso(new Date()), k = (x) => x.raw.date + String(J.minutes(x.raw.time) ?? 0).padStart(4, "0"); return S.items.filter((x) => x.kind === "booking" && x.status !== "cancelled" && (J.str(x.raw.dateTo) || J.str(x.raw.date)) >= t).sort((a, b) => k(a).localeCompare(k(b))); };
+  function home() {
+    if (!S.me) return [brand(), oops() || dim("لحظة…"), S.error && h("button", { class: "link", onclick: () => leave() }, "تسجيل الخروج")];
+    if (!isStaff()) return [top(S.me.email, "حجوزاتي"), oops(), h("button", { class: "btn", onclick: () => go("book") }, "+ احجز موعد"), list(S.items, "ما عندك حجوزات لسا.")];
+    const n = (k) => S.items.filter((x) => x.kind === k && x.status === "new").length, labels = { booking: "حجوزات جديدة", service: "طلبات خدمة", message: "رسائل جديدة", academy: "تسجيلات جديدة" };
+    return [top(J.ROLES[role()], "أهلاً " + J.str(S.me.name)), oops(), h("div", { class: "stats" }, KINDS().map((k) => h("button", { class: "card stat", onclick: () => go("inbox", k) }, h("b", null, S.loaded ? String(n(k)) : "–"), h("span", null, labels[k])))), h("button", { class: "btn", onclick: () => go("book") }, "+ حجز جديد"), h("h2", null, "المواعيد الجاية"), list(upcoming().slice(0, 6), "ما في مواعيد جاية.")];
+  }
+  function inbox(kind) {
+    const ks = KINDS(); kind = ks.includes(kind) ? kind : ks[0]; const L = { booking: "الحجوزات", service: "الخدمات", message: "الرسائل", academy: role() === "academy" ? "الطلاب" : "الأكاديمية" };
+    return [top("", "الطلبات"), oops(), h("div", { class: "tabs", style: null, "data-n": ks.length }, ks.map((k) => { const c = S.items.filter((x) => x.kind === k && x.status === "new").length; return h("button", { "aria-pressed": String(k === kind), onclick: () => go("inbox", k) }, L[k], h("small", null, c ? c + " جديد" : "—")); })), list(S.items.filter((x) => x.kind === kind), "ما في طلبات هون.")];
+  }
+  function detail(id) {
+    const x = S.items.find((i) => i.id === id); if (!x) return [back(), h("p", { class: "card pad dim" }, S.loaded ? "هالطلب مش موجود." : "عم بنحمّل…"), oops()];
+    const dl = h("dl", { class: "card" }, J.details(x).filter(([k]) => isStaff() || k !== "التحقق").map(([k, v, l]) => h("div", null, h("dt", null, k), h("dd", { dir: l ? "ltr" : "auto" }, v))));
+    if (!isStaff()) return [back(), H1(x.title), h("p", null, chip(x.status)), dl, dim("منتواصل معك لتأكيد الموعد والسعر. لتعديل الحجز أو إلغائه، احكي معنا.")];
+    const tel = J.str(x.raw.phone).replace(/[^\d+]/g, ""), wa = J.waNumber(x.raw.phone), mail = J.validEmail(x.raw.email) ? J.str(x.raw.email) : "", act = (href, t, out) => href ? h("a", { class: "btn2", href, target: out && "_blank", rel: out && "noopener noreferrer" }, t) : h("span", { class: "btn2 off" }, t);
+    return [back(() => go("inbox", x.kind)), dim(J.KINDS[x.kind] + "، " + J.ago(x.created)), H1(x.name), h("div", { class: "acts" }, act(tel && "tel:" + tel, "اتصال"), act(wa && "https://wa.me/" + wa, "واتساب", true), act(mail && "mailto:" + encodeURIComponent(mail).replace("%40", "@"), "إيميل")), dl,
+      J.canManage(role(), x) ? [h("h2", null, "الحالة"), h("div", { class: "opts" }, J.statuses(x.kind).map((s) => h("button", { class: "btn2", "aria-pressed": String(s === x.status), onclick: async (ev) => { if (s === x.status) return; const all = ev.currentTarget.parentNode.querySelectorAll("button"); all.forEach((b) => { b.disabled = true; }); try { await api.put("/requests/status", { id: x.id, status: s }); x.status = s; toast("انحفظت الحالة: " + J.STATUS[s]); } catch (e) { if (e.status === 401) return leave(errText(e)); toast(errText(e)); } if (route()[0] === "item") render(); } }, J.STATUS[s])))] : h("p", null, chip(x.status))];
+  }
+  function book() {
+    const staff = isStaff(), opts = J.SERVICES.filter((s) => staff ? J.canBook(role(), s.v) : s.v !== J.ACADEMY), times = J.TIMES.map((t) => [t, t]), t = J.iso(new Date());
+    return [back(), H1(staff ? "حجز جديد" : "احجز موعد"), dim(staff ? "السعر بتتفقوا عليه مع الزبون." : "اختار الخدمة والموعد. بعدها منتواصل معك لتأكيد الموعد والسعر."),
+      form("book", { service: opts.length === 1 ? opts[0].v : "", course: "", location: "", droneType: "any", date: "", dateTo: "", time: "", timeTo: "", name: "", phone: "", email: "", note: "" }, staff ? "احفظ الحجز" : "ابعت طلب الحجز", (F) => {
+        const s = J.svcOf(F.f.service) || {}, svc = F.sel("service", "الخدمة *", opts.map((x) => [x.v, x.l]), opts.length > 1 && "اختار خدمة…"); svc.querySelector("select").addEventListener("change", () => { render(); document.getElementById("f-service").focus(); });
+        return [svc, s.course && F.sel("course", "الدورة *", J.COURSES.map((c) => [c, c]), "اختار دورة…"), s.place && F.inp("location", "الموقع *", { placeholder: "المنطقة أو العنوان" }), s.drone && F.sel("droneType", "نوع الدرون", Object.entries(J.DRONES)), F.inp("date", "من تاريخ *", { type: "date", min: t }, "half"), F.inp("dateTo", "لتاريخ (اختياري)", { type: "date", min: t }, "half"), F.sel("time", "من الساعة *", times, "—", "half"), F.sel("timeTo", "للساعة (اختياري)", times, "—", "half"), F.inp("name", staff ? "اسم الزبون *" : "اسمك *"), F.inp("phone", "رقم الهاتف *", { type: "tel", dir: "ltr", placeholder: "07X XXX XXXX" }), staff && F.inp("email", "الإيميل (اختياري)", { type: "email", dir: "ltr" }), F.area("note", "ملاحظات")];
+      }, async (f, bad) => { const e = J.bookingError(f, [], J.iso(new Date()), !staff); if (e) return bad(e[1], e[0]); const r = await api.post(staff ? "/requests/bookings" : "/my/bookings", f); delete S.forms.book; await load(true); toast(staff ? "انحفظ الحجز" : "وصلنا طلبك"); location.replace("#/item/" + encodeURIComponent(r.id)); })];
+  }
+  function staffPage() {
+    if (role() !== "admin") return [back(), dim("هالصفحة للمدير بس.")];
+    const box = h("div", { class: "card" }, h("p", { class: "pad dim" }, "عم بنحمّل…"));
+    api.get("/staff").then((r) => box.replaceChildren(...(r.staff.length ? r.staff.map((p) => h("button", { class: "row", onclick: () => { S.forms.staff = { name: p.name, email: p.email, role: p.role, active: p.active ? "1" : "", password: "", edit: p.email }; render(); document.getElementById("f-name").focus(); } }, h("span", { class: "grow" }, h("span", { class: "name" }, p.name), h("span", { class: "sub", dir: "ltr" }, p.email), h("span", { class: "sub" }, J.ROLES[p.role])), h("span", { class: "chip " + (p.active ? "s-confirmed" : "s-cancelled") }, p.active ? "فعّال" : "موقوف"))) : [h("p", { class: "pad dim" }, "ما في موظفين لسا.")])), (e) => e.status === 401 ? leave(errText(e)) : box.replaceChildren(h("p", { class: "pad dim" }, errText(e))));
+    const ed = S.forms.staff && S.forms.staff.edit;
+    return [top("", "الموظفين"), box, h("h2", null, ed ? "تعديل موظف" : "موظف جديد"), dim(ed ? "اترك كلمة السر فاضية إذا ما بدك تغيّرها." : "أعطي الموظف الإيميل وكلمة السر، وبيدخل فيهم على طول."),
+      form("staff", { name: "", email: "", password: "", role: "", active: "1" }, ed ? "احفظ التعديل" : "اعمل الحساب", (F) => [F.inp("name", "الاسم *"), F.inp("email", "الإيميل *", { type: "email", dir: "ltr", readonly: !!ed }), F.inp("password", ed ? "كلمة سر جديدة" : "كلمة السر *", { dir: "ltr", autocapitalize: "none", spellcheck: "false", placeholder: "8 أحرف أو أكتر" }), F.sel("role", "الصلاحية *", Object.entries(J.ROLES), "اختار…"), F.sel("active", "الحساب", [["1", "فعّال"], ["", "موقوف"]])], async (f) => { await api.put("/staff", { name: f.name, email: f.email, password: f.password, role: f.role, active: !!f.active }); delete S.forms.staff; toast(ed ? "انحفظ التعديل" : "انعمل حساب الموظف"); render(); }), ed && h("button", { class: "link", onclick: () => { delete S.forms.staff; render(); } }, "إلغاء التعديل")];
+  }
+
+  // ---- Website content (admin)
+  const thumb = (src, video) => h("span", { class: "thumb" }, src ? h("img", { src, alt: "", loading: "lazy", onerror: (e) => e.target.remove() }) : null, video && h("i", null, "▶"));
+  const draw = (w, hgt, src, type) => { const c = document.createElement("canvas"); c.width = w; c.height = hgt; c.getContext("2d").drawImage(src, 0, 0, w, hgt); return new Promise((ok) => c.toBlob(ok, type || "image/jpeg", 0.86)); };
+  /** Shrinks for the web. Redrawing also drops the photo's hidden GPS location. */
+  async function photo(file) {
+    const u = URL.createObjectURL(file), i = new Image(); i.src = u;
+    try { await i.decode(); const k = Math.min(1, 2200 / Math.max(i.naturalWidth, i.naturalHeight)); return await draw(Math.round(i.naturalWidth * k), Math.round(i.naturalHeight * k), i, file.type === "image/png" ? "image/webp" : ""); } catch { throw { say: "ما قدرنا نفتح الصورة " + file.name + "." }; } finally { URL.revokeObjectURL(u); }
+  }
+  async function poster(file) {
+    const u = URL.createObjectURL(file), v = document.createElement("video"); v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = u;
+    try { await new Promise((ok, no) => { const t = setTimeout(no, 8000); v.onerror = no; v.onloadeddata = () => { v.onseeked = () => { clearTimeout(t); ok(); }; v.currentTime = Math.min(1, (v.duration || 2) / 2); }; v.load(); }); const k = Math.min(1, 1280 / v.videoWidth); return await draw(Math.round(v.videoWidth * k), Math.round(v.videoHeight * k), v); } catch { return null; } finally { URL.revokeObjectURL(u); }
+  }
+  async function loadSite() { const r = await api.get("/site"); S.site = r.site; }
+  const siteFail = (e) => e.status === 401 ? leave(errText(e)) : toast(errText(e));
+  const picker = (label, multiple, accept, onfiles) => { const i = h("input", { type: "file", accept, multiple, class: "file" }); i.addEventListener("change", () => { const fs = [...i.files]; i.value = ""; if (fs.length) onfiles(fs, i); }); return h("label", { class: "btn2 pick" }, label, i); };
+  /** Plays here; the viewer is never sent to another site. YouTube needs to know which site embeds it. */
+  const player = (x) => { const u = J.embedUrl(x.videoUrl); return h("div", { class: "player" }, u ? h("iframe", { src: u, title: x.title, allow: "fullscreen; encrypted-media; picture-in-picture", allowfullscreen: true, referrerpolicy: "strict-origin-when-cross-origin" }) : h("video", { src: x.videoUrl, poster: x.src || null, controls: true, playsinline: true, preload: "metadata" })); };
+  function sitePage(sec, id) {
+    if (role() !== "admin") return [back(), dim("هالصفحة للمدير بس.")];
+    if (!S.site) { loadSite().then(() => { if (route()[0] === "site") render(); }, siteFail); return [top("", "الموقع"), h("p", { class: "card pad dim" }, "عم بنحمّل…")]; }
+    if (!sec || !Object.hasOwn(J.SITE, sec)) return [top("", "الموقع"), dim("اللي بتحفظه هون بيظهر على jordandrones.com مباشرة."), h("div", { class: "card" }, Object.entries(J.SITE).map(([k, s]) => h("button", { class: "row", onclick: () => go("site", k) }, h("span", { class: "grow name" }, s.label), h("span", { class: "time" }, s.list ? String(S.site[k].length) : "")))), h("a", { class: "btn2", href: "https://www.jordandrones.com", target: "_blank", rel: "noopener noreferrer" }, "افتح الموقع")];
+    const def = J.SITE[sec], up = () => go("site", sec);
+    if (def.list && !id) return [back(() => go("site")), H1(def.label), sec === "gallery" && galleryAdd(), def.add && h("button", { class: "btn", onclick: () => go("site", sec, "new") }, "+ إضافة"),
+      S.site[sec].length ? (sec === "gallery" ? h("div", { class: "tiles" }, S.site.gallery.slice().reverse().map((x) => h("button", { class: "tile", onclick: () => go("site", sec, x.id) }, thumb(x.src, x.type === "video"), h("span", null, x.title), x.status !== "published" && h("span", { class: "chip s-cancelled" }, J.PUB[x.status] || x.status)))) : h("div", { class: "card" }, S.site[sec].map((x) => h("button", { class: "row", onclick: () => go("site", sec, x.id) }, (def.fields.image || def.fields.photo) && thumb(x.image || x.photo), h("span", { class: "grow" }, h("span", { class: "name" }, x.nameAr || x[def.name]), x.code && h("span", { class: "sub" }, x.code)), x.status && h("span", { class: "chip " + (x.status === "published" ? "s-confirmed" : "s-cancelled") }, J.PUB[x.status] || x.status))))) : h("p", { class: "card pad dim" }, "ما في شي هون لسا.")];
+    const cur = def.list ? (id === "new" && def.add ? { ...def.blank } : S.site[sec].find((x) => x.id === id)) : S.site[sec]; if (!cur) return [back(up), dim("هالعنصر مش موجود.")];
+    const fid = "site:" + sec + ":" + (id || ""), base = Object.fromEntries(Object.entries(def.fields).map(([k, d]) => [k, d[1] === "images" ? [...(cur[k] || [])] : cur[k] ?? ""]));
+    return [back(() => { delete S.forms[fid]; def.list ? up() : go("site"); }), H1(id === "new" ? "إضافة" : def.list ? cur.nameAr || cur[def.name] : def.label), sec === "gallery" && (cur.videoUrl ? player(cur) : cur.src && h("div", { class: "big" }, thumb(cur.src))),
+      form(fid, base, "احفظ على الموقع", (F) => Object.entries(def.fields).map(([k, [label, type, , must]]) => {
+        const l = label + (must ? " *" : ""), ltr = /[؀-ۿ]/.test(J.str(F.f[k])) ? "rtl" : "ltr";
+        if (type === "long") { const a = F.area(k, l); a.querySelector("textarea").dir = "auto"; return a; }
+        if (type === "status") return F.sel(k, l, Object.entries(J.PUB)); if (type === "album") return F.sel(k, l, J.ALBUMS.map((a) => [a, a]));
+        if (type === "date") return F.inp(k, l, { type: "date" });
+        if (type === "image" || type === "images") {
+          const many = type === "images", box = h("div", { class: "imgs" }), paint = () => box.replaceChildren(...(many ? F.f[k] : [F.f[k]].filter(Boolean)).map((u, i) => h("span", { class: "im" }, thumb(u), many && i > 0 && h("button", { type: "button", "aria-label": "قدّم الصورة", onclick: () => { const a = F.f[k]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; paint(); } }, "→"), h("button", { type: "button", "aria-label": "شيل الصورة", onclick: () => { many ? F.f[k].splice(i, 1) : (F.f[k] = ""); paint(); } }, "×")))); paint();
+          return h("div", null, h("label", null, l), box, picker(many ? "+ صور من الموبايل" : "غيّر الصورة", many, "image/*", async (fs) => { for (const x of fs) { try { toast("عم بنرفع الصورة…"); const u = await api.upload(await photo(x)); many ? F.f[k].push(u) : (F.f[k] = u); paint(); toast("انرفعت. اضغط احفظ لتظهر على الموقع."); } catch (e) { siteFail(e); } } }));
+        }
+        return F.inp(k, l, { dir: type === "text" ? ltr : "ltr", type: type === "link" ? "url" : type === "phone" ? "tel" : "text" });
+      }), async (f, bad) => {
+        const changed = {}; for (const k of Object.keys(def.fields)) if (id === "new" || JSON.stringify(f[k]) !== JSON.stringify(base[k])) changed[k] = f[k];
+        if (!Object.keys(changed).length) return bad("ما غيّرت شي."); for (const [k, v] of Object.entries(changed)) { const e = J.siteField(def.fields[k], v)[1]; if (e) return bad(e, k); }
+        await api.put("/site", { section: sec, id: id === "new" ? undefined : id, fields: changed }); delete S.forms[fid]; await loadSite(); toast("انحفظ على الموقع"); def.list ? up() : render();
+      }),
+      def.remove && id !== "new" && h("button", { class: "link danger", onclick: async () => { if (!confirm("بدك تحذف هالعنصر من الموقع؟ ما بيرجع.")) return; try { await api.put("/site/remove", { section: sec, id }); await loadSite(); toast("انحذف"); up(); } catch (e) { siteFail(e); } } }, "احذف من الموقع")];
+  }
+  function galleryAdd() {
+    const al = h("select", { id: "g-al", class: "fld" }, J.ALBUMS.map((a) => h("option", { value: a }, a))); al.value = S.album || J.ALBUMS[0]; al.addEventListener("change", () => { S.album = al.value; });
+    const say = h("p", { class: "dim", role: "status" }), pick = picker("+ صور أو فيديو من الموبايل", true, "image/*,video/mp4,video/quicktime,video/webm", async (fs, input) => {
+      const category = al.value; input.disabled = true; let ok = 0; const bad = [];
+      for (const [i, x] of fs.entries()) {
+        say.textContent = "عم بنرفع " + (i + 1) + " من " + fs.length + "… خلي التطبيق مفتوح.";
+        try { let b; if (x.type.startsWith("video/")) { if (x.size > 50 * 1024 * 1024) throw { say: "الفيديو أكبر من 50 ميغا. ارفعه على يوتيوب أو فيمو وضيف رابطه." }; const p = await poster(x); b = { video: await api.upload(x), src: p ? await api.upload(p) : "" }; } else b = { src: await api.upload(await photo(x)) }; await api.post("/site/gallery", { category, ...b }); ok++; } catch (e) { if (e.status === 401) return leave(errText(e)); bad.push(errText(e)); }
+      }
+      await loadSite().catch(() => {}); toast(ok ? "انضاف " + ok + " للمعرض" : "ما انرفع شي"); if (route()[1] === "gallery") render(); if (bad.length) { const p = root.querySelector("[role=status].dim"); if (p) { p.className = "err"; p.textContent = [...new Set(bad)].join(" "); } }
+    });
+    return h("div", { class: "card pad stack" }, h("div", null, h("label", { for: "g-al" }, "الألبوم"), al), pick, say, form("glink", { link: "" }, "ضيف الفيديو", (F) => F.inp("link", "أو رابط يوتيوب / فيمو", { type: "url", dir: "ltr", placeholder: "https://youtu.be/…" }), async (f, bad) => { if (!J.videoLink(f.link)) return bad("الصق رابط فيديو من يوتيوب أو فيمو.", "link"); await api.post("/site/gallery", { category: al.value, link: f.link }); delete S.forms.glink; await loadSite(); toast("انضاف الفيديو للمعرض"); render(); }));
+  }
+
+  function render() {
+    const [v, a] = route(); let body, nav = null;
+    if (v === "academy") body = academy(); else if (v === "student") body = student(a);
+    else if (!api.signedIn()) body = v === "login" ? login(a) : landing();
+    else {
+      body = v === "item" ? detail(a) : v === "book" && S.me ? book() : v === "inbox" && isStaff() ? inbox(a) : v === "staff" && S.me ? staffPage() : v === "site" && S.me ? sitePage(...route().slice(1)) : home();
+      if (S.me) { const n = S.items.filter((x) => x.status === "new").length; nav = h("nav", { "aria-label": "التنقل" }, (isStaff() ? [["home", "الرئيسية", "home"], ["inbox", "الطلبات", "inbox"], ["book", "حجز جديد", "plus"], ...(role() === "admin" ? [["staff", "الموظفين", "staff"], ["site", "الموقع", "site"]] : [])] : [["home", "حجوزاتي", "home"], ["book", "احجز", "plus"]]).map(([k, l, i]) => h("button", { "aria-current": v === k || (v === "item" && k === (isStaff() ? "inbox" : "home")) ? "page" : null, onclick: () => go(k) }, icon(i), l, k === "inbox" && n > 0 && h("i", { "aria-label": n + " جديد" }, n > 99 ? "+99" : String(n))))); }
+    }
+    root.replaceChildren(h("main", null, body), ...(nav ? [nav] : []));
+  }
+  addEventListener("hashchange", () => { render(); scrollTo(0, 0); const t = root.querySelector("h1"); if (t) t.focus({ preventScroll: true }); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - S.at > 15000) load(true); });
+  setInterval(() => { if (!document.hidden) load(true); }, 60000);
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  render(); load();
+})();
