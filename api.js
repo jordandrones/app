@@ -32,5 +32,7 @@
       return pilot ? t.name : t.url;
     },
     open: (p, b) => call(FN + p, "POST", b),
+    /** The same public row every website visitor reads. Needs no account and cannot change anything. */
+    gallery: async () => { const r = await call(C.supabaseUrl + "/rest/v1/kv_store_feb995b4?key=eq.jd_cms_gallery&select=value", "GET"); const v = Array.isArray(r) && r[0] && r[0].value; return Array.isArray(v) ? v : []; },
   };
 })();

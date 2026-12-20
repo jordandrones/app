@@ -28,7 +28,7 @@
       if (news.length) toast(news.length === 1 ? "وصل " + J.KINDS[news[0].kind] + " من " + news[0].name : "وصل " + news.length + " طلبات جديدة");
     } catch (e) { if (my !== epoch) return; if (e.status === 401 || e.code === "suspended") return leave(errText(e), e.code === "suspended" || isStaff()); S.error = errText(e); } finally { if (my === epoch) S.busy = false; }
     const sig = JSON.stringify([S.me, S.items, S.error]), changed = sig !== S.sig; S.sig = sig;
-    if (!["book", "staff", "site", ...PUBLIC].includes(route()[0]) && (changed || !quiet)) render();
+    if ((!had && !PUBLIC.includes(route()[0])) || (!["book", "staff", "site", "gallery", ...PUBLIC].includes(route()[0]) && (changed || !quiet))) render();
   }
   function leave(msg, staff = isStaff()) { epoch++; const p = api.signOut(); S = fresh(); history.replaceState(null, "", msg ? (staff ? "#/login/staff" : "#/login") : "#/home"); render(); if (msg) toast(msg); return p; }
 
@@ -48,9 +48,9 @@
   }
 
   // ---- Visitors
-  const brand = () => h("div", { class: "brand", dir: "ltr" }, h("b", null, "JD"), " JORDAN DRONES");
+  const brand = () => h("div", { class: "brand" }, h("img", { src: "logo-white.png", alt: "Jordan Drones", width: 880, height: 134 }));
   const choice = (t, s, to) => h("button", { class: "card choice", onclick: to }, h("b", null, t), h("span", null, s));
-  const landing = () => [brand(), H1("كيف منقدر نساعدك؟"), choice("احجز خدمة", "تصوير، مسح، فحص أو عرض درون. الدخول بالإيميل.", () => go("login")), choice("الأكاديمية", "سجّل بدورة بدون إيميل أو كلمة سر.", () => go("academy")), h("button", { class: "link", onclick: () => go("login", "staff") }, "دخول الموظفين")];
+  const landing = () => [brand(), H1("كيف منقدر نساعدك؟"), choice("احجز خدمة", "تصوير، مسح، فحص أو عرض درون. الدخول بالإيميل.", () => go("login")), choice("معرض أعمالنا", "فيديوهات وصور من شغلنا، بدون تسجيل دخول.", () => go("gallery")), choice("الأكاديمية", "سجّل بدورة بدون إيميل أو كلمة سر.", () => go("academy")), h("button", { class: "link", onclick: () => go("login", "staff") }, "دخول الموظفين")];
   function login(staff) {
     const done = async () => { S.sent = false; S.forms = {}; history.replaceState(null, "", "#/home"); await load(); render(); };
     if (staff) return [back(), H1("دخول الموظفين"), dim("الإيميل وكلمة السر اللي أعطاك إياهم المدير."), form("pw", { email: S.mail, password: "" }, "تسجيل الدخول", (F) => [F.inp("email", "الإيميل", { type: "email", dir: "ltr", autocomplete: "username" }), F.inp("password", "كلمة السر", { type: "password", dir: "ltr", autocomplete: "current-password" })], async (f, bad) => { if (!J.validEmail(f.email)) return bad("اكتب إيميل صحيح.", "email"); if (!f.password) return bad("اكتب كلمة السر.", "password"); await api.password(f.email.trim(), f.password); await done(); })];
@@ -123,7 +123,7 @@
   }
   async function poster(file) {
     const u = URL.createObjectURL(file), v = document.createElement("video"); v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = u;
-    try { await new Promise((ok, no) => { const t = setTimeout(no, 8000); v.onerror = no; v.onloadeddata = () => { v.onseeked = () => { clearTimeout(t); ok(); }; v.currentTime = Math.min(1, (v.duration || 2) / 2); }; v.load(); }); const k = Math.min(1, 1280 / v.videoWidth); return await draw(Math.round(v.videoWidth * k), Math.round(v.videoHeight * k), v); } catch { return null; } finally { URL.revokeObjectURL(u); }
+    try { await new Promise((ok, no) => { const t = setTimeout(no, 8000); v.onerror = no; v.onloadeddata = () => { v.onseeked = () => { clearTimeout(t); ok(); }; v.currentTime = Math.min(1, (v.duration || 2) / 2); }; v.load(); }); const k = Math.min(1, 1280 / v.videoWidth); const b = await draw(Math.round(v.videoWidth * k), Math.round(v.videoHeight * k), v); b.tall = v.videoHeight > v.videoWidth; return b; } catch { return null; } finally { URL.revokeObjectURL(u); }
   }
   async function loadSite() { const r = await api.get("/site"); S.site = r.site; }
   const siteFail = (e) => e.status === 401 ? leave(errText(e)) : toast(errText(e));
@@ -134,16 +134,19 @@
     if (role() !== "admin") return [back(), dim("هالصفحة للمدير بس.")];
     if (!S.site) { loadSite().then(() => { if (route()[0] === "site") render(); }, siteFail); return [top("", "الموقع"), h("p", { class: "card pad dim" }, "عم بنحمّل…")]; }
     if (!sec || !Object.hasOwn(J.SITE, sec)) return [top("", "الموقع"), dim("اللي بتحفظه هون بيظهر على jordandrones.com مباشرة."), h("div", { class: "card" }, Object.entries(J.SITE).map(([k, s]) => h("button", { class: "row", onclick: () => go("site", k) }, h("span", { class: "grow name" }, s.label), h("span", { class: "time" }, s.list ? String(S.site[k].length) : "")))), h("a", { class: "btn2", href: "https://www.jordandrones.com", target: "_blank", rel: "noopener noreferrer" }, "افتح الموقع")];
-    const def = J.SITE[sec], up = () => go("site", sec);
-    if (def.list && !id) return [back(() => go("site")), H1(def.label), sec === "gallery" && galleryAdd(), def.add && h("button", { class: "btn", onclick: () => go("site", sec, "new") }, "+ إضافة"),
-      S.site[sec].length ? (sec === "gallery" ? h("div", { class: "tiles" }, S.site.gallery.slice().reverse().map((x) => h("button", { class: "tile", onclick: () => go("site", sec, x.id) }, thumb(x.src, x.type === "video"), h("span", null, x.title), x.status !== "published" && h("span", { class: "chip s-cancelled" }, J.PUB[x.status] || x.status)))) : h("div", { class: "card" }, S.site[sec].map((x) => h("button", { class: "row", onclick: () => go("site", sec, x.id) }, (def.fields.image || def.fields.photo) && thumb(x.image || x.photo), h("span", { class: "grow" }, h("span", { class: "name" }, x.nameAr || x[def.name]), x.code && h("span", { class: "sub" }, x.code)), x.status && h("span", { class: "chip " + (x.status === "published" ? "s-confirmed" : "s-cancelled") }, J.PUB[x.status] || x.status))))) : h("p", { class: "card pad dim" }, "ما في شي هون لسا.")];
-    const cur = def.list ? (id === "new" && def.add ? { ...def.blank } : S.site[sec].find((x) => x.id === id)) : S.site[sec]; if (!cur) return [back(up), dim("هالعنصر مش موجود.")];
-    const fid = "site:" + sec + ":" + (id || ""), base = Object.fromEntries(Object.entries(def.fields).map(([k, d]) => [k, d[1] === "images" ? [...(cur[k] || [])] : cur[k] ?? ""]));
-    return [back(() => { delete S.forms[fid]; def.list ? up() : go("site"); }), H1(id === "new" ? "إضافة" : def.list ? cur.nameAr || cur[def.name] : def.label), sec === "gallery" && (cur.videoUrl ? player(cur) : cur.src && h("div", { class: "big" }, thumb(cur.src))),
-      form(fid, base, "احفظ على الموقع", (F) => Object.entries(def.fields).map(([k, [label, type, , must]]) => {
+    const def = J.SITE[sec], up = () => { const x = sec === "gallery" && id && S.was === id && S.wasAlbum; x && albums().some((a) => a.name === x) ? go("site", sec, "album:" + x) : go("site", sec); };
+    if (def.list && !id) return [back(() => go("site")), H1(def.label), def.add && h("button", { class: "btn", onclick: () => go("site", sec, "new") }, "+ إضافة"),
+      sec === "gallery" ? galleryList() : S.site[sec].length ? (h("div", { class: "card" }, S.site[sec].map((x) => h("button", { class: "row", onclick: () => go("site", sec, x.id) }, (def.fields.image || def.fields.photo) && thumb(x.image || x.photo), h("span", { class: "grow" }, h("span", { class: "name" }, x.nameAr || x[def.name]), x.code && h("span", { class: "sub" }, x.code)), x.status && h("span", { class: "chip " + (x.status === "published" ? "s-confirmed" : "s-cancelled") }, J.PUB[x.status] || x.status))))) : h("p", { class: "card pad dim" }, "ما في شي هون لسا.")];
+    if (sec === "gallery" && id === "new-album") return newAlbum(); if (sec === "gallery" && id === "new-video") return newVideo(); if (sec === "gallery" && id.startsWith("album:")) return albumPage(id.slice(6));
+    const cur = def.list ? (id === "new" && def.add ? { ...def.blank } : S.site[sec].find((x) => x.id === id)) : S.site[sec]; if (!cur) return [back(up), dim("هالعنصر مش موجود.")]; if (sec === "gallery" && isPhoto(cur)) { S.was = id; S.wasAlbum = albumOf(cur); }
+    const shown = Object.entries(def.fields).filter(([k]) => sec !== "gallery" || (!["vertical", "category"].includes(k) || cur.videoUrl) && !["album", "albumAr"].includes(k));
+    const fid = "site:" + sec + ":" + (id || ""), base = Object.fromEntries(shown.map(([k, d]) => [k, d[1] === "images" ? [...(cur[k] || [])] : cur[k] ?? ""]));
+    return [back(() => { delete S.forms[fid]; def.list ? up() : go("site"); }), H1(id === "new" ? "إضافة" : sec === "gallery" ? galTitle(cur) : def.list ? cur.nameAr || cur[def.name] : def.label), sec === "gallery" && (cur.videoUrl ? player(cur) : cur.src && h("div", { class: "big" }, thumb(cur.src))),
+      form(fid, base, "احفظ على الموقع", (F) => shown.map(([k, [label, type, , must]]) => {
         const l = label + (must ? " *" : ""), ltr = /[؀-ۿ]/.test(J.str(F.f[k])) ? "rtl" : "ltr";
         if (type === "long") { const a = F.area(k, l); a.querySelector("textarea").dir = "auto"; return a; }
-        if (type === "status") return F.sel(k, l, Object.entries(J.PUB)); if (type === "album") return F.sel(k, l, J.ALBUMS.map((a) => [a, a]));
+        if (type === "status") return F.sel(k, l, Object.entries(J.PUB)); if (type === "album") return F.sel(k, l, J.ALBUMS.map((a) => [a, catName(a)]));
+        if (type === "shape") return F.sel(k, l, Object.entries(J.SHAPES));
         if (type === "date") return F.inp(k, l, { type: "date" });
         if (type === "image" || type === "images") {
           const many = type === "images", box = h("div", { class: "imgs" }), paint = () => box.replaceChildren(...(many ? F.f[k] : [F.f[k]].filter(Boolean)).map((u, i) => h("span", { class: "im" }, thumb(u), many && i > 0 && h("button", { type: "button", "aria-label": "قدّم الصورة", onclick: () => { const a = F.f[k]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; paint(); } }, "→"), h("button", { type: "button", "aria-label": "شيل الصورة", onclick: () => { many ? F.f[k].splice(i, 1) : (F.f[k] = ""); paint(); } }, "×")))); paint();
@@ -151,11 +154,12 @@
         }
         return F.inp(k, l, { dir: type === "text" ? ltr : "ltr", type: type === "link" ? "url" : type === "phone" ? "tel" : "text" });
       }), async (f, bad) => {
-        const changed = {}; for (const k of Object.keys(def.fields)) if (id === "new" || JSON.stringify(f[k]) !== JSON.stringify(base[k])) changed[k] = f[k];
+        const changed = {}; for (const [k] of shown) if (id === "new" || JSON.stringify(f[k]) !== JSON.stringify(base[k])) changed[k] = f[k];
         if (!Object.keys(changed).length) return bad("ما غيّرت شي."); for (const [k, v] of Object.entries(changed)) { const e = J.siteField(def.fields[k], v)[1]; if (e) return bad(e, k); }
         await api.put("/site", { section: sec, id: id === "new" ? undefined : id, fields: changed }); delete S.forms[fid]; await loadSite(); toast("انحفظ على الموقع"); def.list ? up() : render();
       }),
       sec === "pilots" && idCard(cur),
+      sec === "gallery" && isPhoto(cur) && h("button", { class: "btn2", type: "button", onclick: async () => { try { await api.put("/site/album", { name: albumOf(cur), op: "cover", ids: [cur.id] }); await loadSite(); toast("صارت غلاف الألبوم"); up(); } catch (e) { siteFail(e); } } }, "خليها غلاف الألبوم"),
       def.remove && id !== "new" && h("button", { class: "link danger", onclick: async () => { if (!confirm("بدك تحذف هالعنصر من الموقع؟ ما بيرجع.")) return; try { await api.put("/site/remove", { section: sec, id }); await loadSite(); toast("انحذف"); up(); } catch (e) { siteFail(e); } } }, "احذف من الموقع")];
   }
   /** A pilot's ID card: private, admin only, shown through a link that stops working after a minute. */
@@ -179,26 +183,138 @@
     box.append(dim("لحظة…")); api.get("/ids").then((r) => paint(r.ids[pilot.id]), (e) => e.status === 401 ? leave(errText(e)) : box.replaceChildren(dim(errText(e))));
     return box;
   }
-  function galleryAdd() {
-    const al = h("select", { id: "g-al", class: "fld" }, J.ALBUMS.map((a) => h("option", { value: a }, a))); al.value = S.album || J.ALBUMS[0]; al.addEventListener("change", () => { S.album = al.value; });
-    const say = h("p", { class: "dim", role: "status" }), pick = picker("+ صور أو فيديو من الموبايل", true, "image/*,video/mp4,video/quicktime,video/webm", async (fs, input) => {
-      const category = al.value; input.disabled = true; let ok = 0; const bad = [];
-      for (const [i, x] of fs.entries()) {
-        say.textContent = "عم بنرفع " + (i + 1) + " من " + fs.length + "… خلي التطبيق مفتوح.";
-        try { let b; if (x.type.startsWith("video/")) { if (x.size > 50 * 1024 * 1024) throw { say: "الفيديو أكبر من 50 ميغا. ارفعه على يوتيوب أو فيمو وضيف رابطه." }; const p = await poster(x); b = { video: await api.upload(x), src: p ? await api.upload(p) : "" }; } else b = { src: await api.upload(await photo(x)) }; await api.post("/site/gallery", { category, ...b }); ok++; } catch (e) { if (e.status === 401) return leave(errText(e)); bad.push(errText(e)); }
-      }
-      await loadSite().catch(() => {}); toast(ok ? "انضاف " + ok + " للمعرض" : "ما انرفع شي"); if (route()[1] === "gallery") render(); if (bad.length) { const p = root.querySelector("[role=status].dim"); if (p) { p.className = "err"; p.textContent = [...new Set(bad)].join(" "); } }
+  /** Same order as the website: newest first, split into videos, reels and albums. */
+  const shapes = new Map();
+  /** Only YouTube Shorts have an "oardefault" picture, so it tells a reel from a wide video. */
+  function findShapes(list = S.site.gallery) {
+    const ask = list.filter((x) => x.videoUrl && typeof x.vertical !== "boolean").map((x) => (J.videoLink(x.videoUrl) || {})).filter((v) => v.kind === "youtube" && !shapes.has(v.id));
+    if (!ask.length) return;
+    Promise.all(ask.map((v) => new Promise((ok) => { shapes.set(v.id, false); const i = new Image(), t = setTimeout(ok, 4000), end = (is) => { clearTimeout(t); shapes.set(v.id, is); ok(); }; i.onload = () => end(i.naturalWidth > 120 && i.naturalHeight > i.naturalWidth); i.onerror = () => end(false); i.src = "https://i.ytimg.com/vi/" + v.id + "/oardefault.jpg"; }))).then(() => { const [v, a, b] = route(); if (v === "gallery" && !a) return paintGallery(); if (v === "site" && a === "gallery" && !b && !root.contains(document.activeElement)) render(); else if (v === "site" && a === "gallery" && !b) paintGallery && paintGallery(); });
+  }
+  const isReel = (x) => !!x.videoUrl && (typeof x.vertical === "boolean" ? x.vertical : shapes.get((J.videoLink(x.videoUrl) || {}).id) === true);
+  const isPhoto = (x) => !x.videoUrl && x.type !== "video", albumOf = (x) => J.str(x.album) || x.category;
+  const catName = (c) => J.ALBUM_AR[c] || c, galTitle = (x) => J.str(x.titleAr) || catName(x.title), photos = (n) => n === 1 ? "صورة واحدة" : n === 2 ? "صورتين" : n + (n > 10 ? " صورة" : " صور");
+  /** Photos by album, newest first, with the chosen cover at the front: the same order as the website. */
+  function albums(list = S.site.gallery) {
+    const m = new Map(); for (const x of list.filter(isPhoto).sort((a, b) => b.order - a.order)) m.set(albumOf(x), [...(m.get(albumOf(x)) || []), x]);
+    return [...m].map(([name, xs]) => ({ name, ar: J.str((xs.find((x) => J.str(x.albumAr)) || {}).albumAr), photos: xs.sort((a, b) => !!b.cover - !!a.cover) }));
+  }
+  const albName = (a) => a.ar || catName(a.name);
+  let paintGallery = null;
+  const tile = (x, o = {}) => {
+    const reel = isReel(x), v = reel && J.videoLink(x.videoUrl), t = thumb(x.src, !!x.videoUrl); if (v && v.kind === "youtube" && /i\.ytimg\.com/.test(x.src)) t.querySelector("img").src = "https://i.ytimg.com/vi/" + v.id + "/oardefault.jpg";
+    if (o.tag) t.append(h("em", null, o.tag));
+    return h("button", { type: "button", class: "tile" + (reel ? " reel" : x.videoUrl ? " wide" : "") + (o.on ? " on" : ""), "aria-pressed": o.on === undefined ? null : String(o.on), onclick: o.onclick || (() => go("site", "gallery", x.id)) }, t, h("b", null, o.name || galTitle(x)), h("span", { class: "dim" }, o.sub || [J.str(x.locationAr) || J.str(x.location), catName(x.category)].filter(Boolean).join(" · ")), !o.name && x.status !== "published" && h("span", { class: "chip s-cancelled" }, J.PUB[x.status] || x.status));
+  };
+  function galleryList() {
+    const g = (S.gal ??= { tab: "albums" }), tabs = h("div", { class: "tabs", "data-n": 3 }), out = h("div", { class: "stack" });
+    paintGallery = () => {
+      const as = albums(), films = S.site.gallery.filter((x) => !isPhoto(x)).sort((a, b) => b.order - a.order), reels = films.filter(isReel), videos = films.filter((x) => !isReel(x));
+      tabs.replaceChildren(...[["albums", "ألبومات", as.length], ["videos", "فيديوهات", videos.length], ["reels", "ريلز", reels.length]].map(([k, l, n]) => h("button", { type: "button", "aria-pressed": String(g.tab === k), onclick: () => { g.tab = k; paintGallery(); } }, l, h("small", null, String(n)))));
+      const empty = (t) => h("p", { class: "card pad dim" }, t);
+      out.replaceChildren(...(g.tab === "albums"
+        ? [h("button", { class: "btn", type: "button", onclick: () => go("site", "gallery", "new-album") }, "+ ألبوم جديد"), as.length ? h("div", { class: "tiles" }, as.map((a) => tile(a.photos[0], { name: albName(a), sub: photos(a.photos.length), onclick: () => go("site", "gallery", "album:" + a.name) }))) : empty("ما في ألبومات لسا.")]
+        : [h("button", { class: "btn", type: "button", onclick: () => go("site", "gallery", "new-video") }, g.tab === "reels" ? "+ ريل جديد" : "+ فيديو جديد"), (g.tab === "reels" ? reels : videos).length ? h("div", { class: "tiles" + (g.tab === "reels" ? " reels" : "") }, (g.tab === "reels" ? reels : videos).map((x) => tile(x))) : empty("ما في شي هون لسا.")]));
+    };
+    findShapes(); paintGallery(); return [tabs, out];
+  }
+  const toGallery = () => go("site", "gallery");
+  /** Sends photos one by one, last first, so the first one picked ends up first on the website. */
+  async function sendPhotos(fs, info, say) {
+    let ok = 0; const bad = [];
+    for (const [i, x] of fs.slice().reverse().entries()) {
+      say.className = "dim"; say.textContent = "عم بنرفع " + (i + 1) + " من " + fs.length + "… خلي التطبيق مفتوح.";
+      try { await api.post("/site/gallery", { ...info, src: await api.upload(await photo(x)) }); ok++; } catch (e) { if (e.status === 401) { leave(errText(e)); return null; } bad.push(errText(e)); }
+    }
+    await loadSite().catch(() => {}); if (ok) toast("انضاف " + photos(ok)); say.className = bad.length ? "err" : "dim"; say.textContent = bad.length ? photos(bad.length) + " ما انرفعت. " + [...new Set(bad)].join(" ") : ""; return { ok, bad: bad.length };
+  }
+  const albumFields = (F) => [F.inp("album", "اسم الألبوم بالإنجليزي *", { dir: "ltr", placeholder: "Petra" }), F.inp("albumAr", "اسم الألبوم بالعربي", { placeholder: "البترا" }), F.sel("category", "التصنيف", J.ALBUMS.map((c) => [c, catName(c)])), F.inp("location", "المكان بالإنجليزي", { dir: "ltr" }), F.inp("locationAr", "المكان بالعربي")];
+  function newAlbum() {
+    const files = (S.newFiles ??= []), box = h("div", { class: "imgs" }), say = h("p", { class: "dim", role: "status" });
+    const paint = () => box.replaceChildren(...files.map((f, i) => h("span", { class: "im" }, thumb((f.url ??= URL.createObjectURL(f))), h("button", { type: "button", "aria-label": "شيل الصورة", onclick: () => { files.splice(i, 1); paint(); } }, "×")))); paint();
+    return [back(() => { delete S.forms.album; S.newFiles = null; toGallery(); }), H1("ألبوم جديد"), form("album", { album: "", albumAr: "", category: J.ALBUMS[0], location: "", locationAr: "" }, "احفظ الألبوم", (F) => [...albumFields(F), h("div", null, h("label", null, "الصور *"), box, picker("+ اختار صور من الموبايل", true, "image/*", (fs) => { files.push(...fs); paint(); })), say], async (f, bad) => {
+      const name = J.str(f.album); if (!name) return bad("اكتب اسم الألبوم.", "album"); if (albums().some((a) => a.name.toLowerCase() === name.toLowerCase())) return bad("في ألبوم بنفس الاسم. افتحه وضيف عليه، أو اختار اسم تاني.", "album"); if (!files.length) return bad("اختار صورة وحدة على الأقل.");
+      const r = await sendPhotos(files, { album: name, albumAr: f.albumAr, titleAr: f.albumAr, category: f.category, location: f.location, locationAr: f.locationAr }, say); if (r && r.ok) { delete S.forms.album; S.newFiles = null; go("site", "gallery", "album:" + name); }
+    })];
+  }
+  function albumPage(name) {
+    const a = albums().find((x) => x.name === name); if (!a) return [back(toGallery), dim("هالألبوم مش موجود.")];
+    const first = a.photos[0], info = { album: a.name, albumAr: a.ar, category: first.category, location: J.str(first.location), locationAr: J.str(first.locationAr) }, fid = "album:" + name;
+    const sel = new Set(), say = h("p", { class: "dim", role: "status" }), grid = h("div", { class: "tiles" }), bar = h("div", { class: "stack" }); let choosing = false;
+    const run = async (b, msg) => { try { await api.put("/site/album", { name, ...b }); await loadSite(); toast(msg); if (albums().some((x) => x.name === name)) render(); else toGallery(); } catch (e) { siteFail(e); } };
+    const paint = () => {
+      grid.replaceChildren(...a.photos.map((x, i) => tile(x, { tag: i === 0 ? "الغلاف" : "", ...(choosing && { on: sel.has(x.id), onclick: () => { sel.has(x.id) ? sel.delete(x.id) : sel.add(x.id); paint(); } }) })));
+      const others = albums().filter((x) => x.name !== name), ids = [...sel], none = !ids.length;
+      const mv = h("select", { class: "fld", "aria-label": "انقل لألبوم", disabled: none }, h("option", { value: "" }, "انقل لألبوم…"), others.map((x) => h("option", { value: x.name }, albName(x)))); mv.addEventListener("change", () => mv.value && run({ op: "move", ids, to: mv.value }, "انتقلت " + photos(ids.length)));
+      bar.replaceChildren(...(choosing ? [dim(none ? "اضغط على الصور اللي بدك ياها." : "اخترت " + photos(ids.length)), others.length ? mv : "", h("div", { class: "opts" }, h("button", { class: "btn2 del", type: "button", disabled: none, onclick: () => { if (confirm("بدك تحذف " + photos(ids.length) + " من الموقع؟ ما بترجع.")) run({ op: "remove", ids }, "انحذفت " + photos(ids.length)); } }, "احذف"), h("button", { class: "btn2", type: "button", onclick: () => { choosing = false; sel.clear(); paint(); } }, "إلغاء"))] : [h("button", { class: "btn2", type: "button", onclick: () => { choosing = true; paint(); } }, "اختار صور للحذف أو النقل")]));
+    }; paint();
+    return [back(toGallery), H1(albName(a)), dim([photos(a.photos.length), catName(first.category), info.locationAr || info.location].filter(Boolean).join(" · ")),
+      picker("+ ضيف صور على الألبوم", true, "image/*", async (fs, input) => { input.disabled = true; const r = await sendPhotos(fs, { ...info, titleAr: a.ar }, say); if (r && !r.bad) render(); else input.disabled = false; }), say, bar, grid,
+      h("details", { class: "card pad" }, h("summary", null, "تعديل اسم الألبوم ومعلوماته"), form(fid, info, "احفظ التعديل", albumFields, async (f) => { await api.put("/site/album", { name, op: "edit", fields: f }); delete S.forms[fid]; await loadSite(); toast("انحفظ الألبوم"); const n = J.str(f.album); n === name ? render() : location.replace("#/site/gallery/" + encodeURIComponent("album:" + n)); })),
+      h("button", { class: "link danger", type: "button", onclick: () => { if (confirm("بدك تحذف ألبوم " + albName(a) + " كامل وفيه " + photos(a.photos.length) + "؟ ما بيرجع.")) run({ op: "delete" }, "انحذف الألبوم"); } }, "احذف الألبوم كامل")];
+  }
+  function newVideo() {
+    const say = h("p", { class: "dim", role: "status" }), done = async (v) => { delete S.forms.video; await loadSite(); S.gal = { tab: v.vertical ? "reels" : "videos" }; toast("انضاف للمعرض"); toGallery(); };
+    const extra = (f) => ({ category: f.category, title: f.title, titleAr: f.titleAr, location: f.location, locationAr: f.locationAr });
+    const file = picker("+ فيديو من الموبايل", false, "video/mp4,video/quicktime,video/webm", async ([x], input) => {
+      if (x.size > 50 * 1024 * 1024) { say.className = "err"; say.textContent = "الفيديو أكبر من 50 ميغا. ارفعه على يوتيوب أو فيمو وضيف رابطه."; return; }
+      input.disabled = true; say.className = "dim"; say.textContent = "عم بنرفع الفيديو… خلي التطبيق مفتوح.";
+      try { const p = await poster(x), v = { vertical: !!(p && p.tall) }; await api.post("/site/gallery", { ...extra(S.forms.video), video: await api.upload(x), src: p ? await api.upload(p) : "", ...(p && v) }); await done(v); } catch (e) { if (e.status === 401) return leave(errText(e)); input.disabled = false; say.className = "err"; say.textContent = errText(e); }
     });
-    return h("div", { class: "card pad stack" }, h("div", null, h("label", { for: "g-al" }, "الألبوم"), al), pick, say, form("glink", { link: "" }, "ضيف الفيديو", (F) => F.inp("link", "أو رابط يوتيوب / فيمو", { type: "url", dir: "ltr", placeholder: "https://youtu.be/…" }), async (f, bad) => { if (!J.videoLink(f.link)) return bad("الصق رابط فيديو من يوتيوب أو فيمو.", "link"); await api.post("/site/gallery", { category: al.value, link: f.link }); delete S.forms.glink; await loadSite(); toast("انضاف الفيديو للمعرض"); render(); }));
+    return [back(() => { delete S.forms.video; toGallery(); }), H1("فيديو أو ريل جديد"), dim("الفيديو الطولي بيظهر بالريلز لحاله."), form("video", { title: "", titleAr: "", category: J.ALBUMS[0], location: "", locationAr: "", link: "" }, "ضيف الرابط", (F) => [F.inp("title", "العنوان بالإنجليزي", { dir: "ltr" }), F.inp("titleAr", "العنوان بالعربي"), F.sel("category", "التصنيف", J.ALBUMS.map((c) => [c, catName(c)])), F.inp("location", "المكان بالإنجليزي", { dir: "ltr" }), F.inp("locationAr", "المكان بالعربي"), file, say, F.inp("link", "أو رابط يوتيوب / فيمو", { type: "url", dir: "ltr", placeholder: "https://youtube.com/shorts/…" })], async (f, bad) => {
+      const v = J.videoLink(f.link); if (!v) return bad("الصق رابط فيديو من يوتيوب أو فيمو.", "link"); await api.post("/site/gallery", { ...extra(f), link: f.link }); await done({ vertical: v.short });
+    })];
+  }
+
+  // ---- Public gallery: anyone can look; nothing here can add, delete or download
+  const lock = (e) => { e.addEventListener("contextmenu", (x) => x.preventDefault()); e.addEventListener("dragstart", (x) => x.preventDefault()); return e; };
+  const order = () => go(api.signedIn() ? "book" : "login");
+  function publicGallery(id, photoId) {
+    const home = back(() => go("home"));
+    if (!S.pub) {
+      const box = h("p", { class: "card pad dim" }, "عم بنحمّل…");
+      api.gallery().then((v) => { S.pub = v.filter((x) => x && x.id && x.status === "published" && (x.src || x.videoUrl)); if (route()[0] === "gallery") render(); }, (e) => box.replaceChildren(errText(e), " ", h("button", { class: "link", type: "button", onclick: render }, "جرّب مرة تانية")));
+      return [home, H1("معرض أعمالنا"), box];
+    }
+    const list = S.pub, as = albums(list), want = h("button", { class: "btn", type: "button", onclick: order }, "اطلب تصوير مثل هذا");
+    const gone = [back(() => go("gallery")), dim("هالعمل مش موجود.")];
+    if (id && id.startsWith("album:")) {
+      const a = as.find((x) => x.name === id.slice(6)); if (!a) return gone;
+      const place = J.str(a.photos[0].locationAr) || J.str(a.photos[0].location);
+      return [back(() => go("gallery")), H1(albName(a)), dim([photos(a.photos.length), place].filter(Boolean).join(" · ")), lock(h("div", { class: "tiles look" }, a.photos.map((x) => h("button", { type: "button", class: "tile", "aria-label": galTitle(x), onclick: () => go("gallery", id, x.id) }, thumb(x.src))))), want, photoId && viewer(a, photoId, id)];
+    }
+    if (id) {
+      const x = list.find((v) => v.id === id && v.videoUrl); if (!x) return gone;
+      const p = player(x), v = p.querySelector("video"), text = J.str(x.captionAr) || J.str(x.caption); if (v) { v.setAttribute("controlslist", "nodownload noremoteplayback"); v.setAttribute("disablepictureinpicture", ""); } if (isReel(x)) p.classList.add("tall");
+      return [back(() => go("gallery")), lock(p), H1(galTitle(x)), dim([J.str(x.locationAr) || J.str(x.location), catName(x.category)].filter(Boolean).join(" · ")), text && h("p", null, text), want];
+    }
+    const films = list.filter((x) => !isPhoto(x)).sort((a, b) => b.order - a.order), g = (S.look ??= { tab: "" }), tabs = h("div", { class: "tabs" }), out = lock(h("div", { class: "stack" }));
+    paintGallery = () => {
+      const reels = films.filter(isReel), videos = films.filter((x) => !isReel(x)), all = [["videos", "فيديوهات", videos.length], ["reels", "ريلز", reels.length], ["albums", "ألبومات", as.length]].filter((x) => x[2]); if (!all.some((x) => x[0] === g.tab)) g.tab = (all[0] || [""])[0];
+      tabs.dataset.n = all.length; tabs.hidden = all.length < 2; tabs.replaceChildren(...all.map(([k, l, n]) => h("button", { type: "button", "aria-pressed": String(g.tab === k), onclick: () => { g.tab = k; paintGallery(); } }, l, h("small", null, String(n)))));
+      const open = (x) => ({ onclick: () => go("gallery", x.id) });
+      out.replaceChildren(!all.length ? h("p", { class: "card pad dim" }, "أعمال جديدة قريباً.") : g.tab === "albums" ? h("div", { class: "tiles" }, as.map((a) => tile(a.photos[0], { name: albName(a), sub: photos(a.photos.length), onclick: () => go("gallery", "album:" + a.name) }))) : h("div", { class: "tiles" + (g.tab === "reels" ? " reels" : " one") }, (g.tab === "reels" ? reels : videos).map((x) => tile(x, open(x)))));
+    };
+    findShapes(list); paintGallery();
+    return [home, H1("معرض أعمالنا"), tabs, out, h("button", { class: "btn", type: "button", onclick: order }, "احجز تصوير")];
+  }
+  function viewer(a, photoId, id) {
+    const n = Math.max(0, a.photos.findIndex((x) => x.id === photoId)), x = a.photos[n], len = a.photos.length, step = (d) => location.replace("#/gallery/" + encodeURIComponent(id) + "/" + encodeURIComponent(a.photos[(n + d + len) % len].id)), shut = () => location.replace("#/gallery/" + encodeURIComponent(id));
+    const text = J.str(x.captionAr) || J.str(x.caption); let sx = null;
+    const e = lock(h("div", { class: "viewer", role: "dialog", "aria-modal": "true", "aria-label": galTitle(x) }, h("div", { class: "vtop" }, h("button", { type: "button", "aria-label": "إغلاق", onclick: shut }, "×"), len > 1 && h("span", { dir: "ltr" }, n + 1 + " / " + len)),
+      h("img", { src: x.src, alt: galTitle(x), draggable: "false" }), h("div", { class: "vbot" }, len > 1 && h("button", { type: "button", "aria-label": "السابقة", onclick: () => step(-1) }, "›"), h("div", { class: "grow" }, h("b", null, galTitle(x)), text && h("p", { class: "dim" }, text)), len > 1 && h("button", { type: "button", "aria-label": "التالية", onclick: () => step(1) }, "‹"))));
+    e.addEventListener("touchstart", (t) => { sx = t.touches.length === 1 ? t.touches[0].clientX : null; }, { passive: true });
+    e.addEventListener("touchend", (t) => { if (sx === null || len < 2) return; const d = t.changedTouches[0].clientX - sx; sx = null; if (Math.abs(d) > 50) step(d > 0 ? 1 : -1); });
+    return e;
   }
 
   function render() {
     const [v, a] = route(); let body, nav = null;
     if (v === "academy") body = academy(); else if (v === "student") body = student(a);
-    else if (!api.signedIn()) body = v === "login" ? login(a) : landing();
+    else if (!api.signedIn()) body = v === "login" ? login(a) : v === "gallery" ? publicGallery(...route().slice(1)) : landing();
     else {
-      body = v === "item" ? detail(a) : v === "book" && S.me ? book() : v === "inbox" && isStaff() ? inbox(a) : v === "staff" && S.me ? staffPage() : v === "site" && S.me ? sitePage(...route().slice(1)) : home();
-      if (S.me) { const n = S.items.filter((x) => x.status === "new").length; nav = h("nav", { "aria-label": "التنقل" }, (isStaff() ? [["home", "الرئيسية", "home"], ["inbox", "الطلبات", "inbox"], ["book", "حجز جديد", "plus"], ...(role() === "admin" ? [["staff", "الموظفين", "staff"], ["site", "الموقع", "site"]] : [])] : [["home", "حجوزاتي", "home"], ["book", "احجز", "plus"]]).map(([k, l, i]) => h("button", { "aria-current": v === k || (v === "item" && k === (isStaff() ? "inbox" : "home")) ? "page" : null, onclick: () => go(k) }, icon(i), l, k === "inbox" && n > 0 && h("i", { "aria-label": n + " جديد" }, n > 99 ? "+99" : String(n))))); }
+      body = v === "gallery" ? publicGallery(...route().slice(1)) : v === "item" ? detail(a) : v === "book" && S.me ? book() : v === "inbox" && isStaff() ? inbox(a) : v === "staff" && S.me ? staffPage() : v === "site" && S.me ? sitePage(...route().slice(1)) : home();
+      if (S.me) { const n = S.items.filter((x) => x.status === "new").length; nav = h("nav", { "aria-label": "التنقل" }, (isStaff() ? [["home", "الرئيسية", "home"], ["inbox", "الطلبات", "inbox"], ["book", "حجز جديد", "plus"], ...(role() === "admin" ? [["staff", "الموظفين", "staff"], ["site", "الموقع", "site"]] : [])] : [["home", "حجوزاتي", "home"], ["gallery", "المعرض", "site"], ["book", "احجز", "plus"]]).map(([k, l, i]) => h("button", { "aria-current": v === k || (v === "item" && k === (isStaff() ? "inbox" : "home")) ? "page" : null, onclick: () => go(k) }, icon(i), l, k === "inbox" && n > 0 && h("i", { "aria-label": n + " جديد" }, n > 99 ? "+99" : String(n))))); }
     }
     root.replaceChildren(h("main", null, body), ...(nav ? [nav] : []));
   }

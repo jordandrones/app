@@ -135,11 +135,13 @@
   const canManage = (role, x) => canSee(role, x) && (role === "admin" || x.kind !== "message");
   const canBook = (role, service) => role === "admin" || (role === "academy" && service === ACADEMY) || (role === "bookings" && !!svcOf(service) && service !== ACADEMY);
   const ALBUMS = ["Landscapes", "Urban", "Industrial", "Academy", "Advertising", "Events", "Film Production"];
+  const ALBUM_AR = { Landscapes: "طبيعة", Urban: "مدن", Industrial: "صناعي", Academy: "الأكاديمية", Advertising: "إعلانات", Events: "فعاليات", "Film Production": "إنتاج أفلام" };
+  const SHAPES = { "": "تلقائي", true: "ريل (طولي)", false: "فيديو (عرضي)" };
   const PUB = { published: "ظاهر", hidden: "مخفي", draft: "مسودة" };
   const social = { fields: { platform: ["الاسم", "text", 40, true], url: ["الرابط", "link", 500, true] }, list: true, add: true, remove: true, name: "platform" };
   /** Everything the app may change on the website: only fields the public pages really read. */
   const SITE = {
-    gallery: { label: "المعرض", key: "gallery", list: true, remove: true, name: "title", fields: { title: ["العنوان", "text", 120, true], caption: ["الوصف", "long", 500], category: ["الألبوم", "album"], status: ["الظهور", "status"] } },
+    gallery: { label: "المعرض", key: "gallery", list: true, remove: true, name: "title", fields: { title: ["العنوان بالإنجليزي", "text", 120, true], titleAr: ["العنوان بالعربي", "text", 120], location: ["المكان بالإنجليزي", "text", 80], locationAr: ["المكان بالعربي", "text", 80], caption: ["الوصف بالإنجليزي", "long", 500], captionAr: ["الوصف بالعربي", "long", 500], category: ["التصنيف", "album"], album: ["اسم الألبوم بالإنجليزي", "text", 80], albumAr: ["اسم الألبوم بالعربي", "text", 80], vertical: ["شكل الفيديو", "shape"], status: ["الظهور", "status"] } },
     services: { label: "الخدمات", key: "services", list: true, add: true, name: "title", blank: { icon: "Camera", category: "Media", status: "published" }, fields: { title: ["الاسم", "text", 120, true], description: ["الوصف", "long", 1500], tags: ["كلمات مفتاحية", "text", 200], image: ["الصورة", "image"], status: ["الظهور", "status"] } },
     courses: { label: "الدورات", key: "courses", list: true, add: true, name: "title", blank: { status: "published" }, fields: { code: ["الرمز", "text", 20, true], title: ["الاسم", "text", 150, true], duration: ["المدة", "text", 60], price: ["السعر على الموقع", "text", 60], description: ["الوصف", "long", 1500], requirements: ["المتطلبات", "long", 500], topics: ["المواضيع", "long", 1000], cert: ["الشهادة", "text", 150], status: ["الظهور", "status"] } },
     pilots: { label: "الطيارين", key: "pilots", list: true, name: "name", fields: { name: ["الاسم بالإنجليزي", "text", 120, true], nameAr: ["الاسم بالعربي", "text", 120], nationality: ["الجنسية", "text", 60], bio: ["نبذة", "long", 1000], photo: ["الصورة", "image"], easaLicenseNumber: ["رقم رخصة EASA", "text", 80], easaExpiry: ["انتهاء EASA", "date"], carcLicenseNumber: ["رقم رخصة CARC", "text", 80], carcExpiry: ["انتهاء CARC", "date"], status: ["الظهور", "status"] } },
@@ -156,8 +158,9 @@
   function siteField(def, v) {
     const [label, type, max = 500, must] = def;
     if (type === "images") { if (!Array.isArray(v) || v.length > 20) return [null, label + ": لحد 20 صورة."]; const out = v.map(https); return out.every(Boolean) ? [out] : [null, "رابط صورة مش صحيح."]; }
+    if (type === "shape") return ["", "true", "false"].includes(String(v ?? "")) ? [v === "" || v === null || v === void 0 ? null : String(v) === "true"] : [null, "اختار شكل الفيديو."];
     const s = str(v); if (must && !s) return [null, "عبّي خانة " + label + "."]; if (s.length > max) return [null, label + " أطول من اللازم."];
-    if (type === "status") return s in PUB ? [s] : [null, "اختار الظهور."]; if (type === "album") return ALBUMS.includes(s) ? [s] : [null, "اختار الألبوم."];
+    if (type === "status") return s in PUB ? [s] : [null, "اختار الظهور."]; if (type === "album") return ALBUMS.includes(s) ? [s] : [null, "اختار التصنيف."];
     if (type === "date") return !s || parseDate(s) ? [s] : [null, label + ": التاريخ مش صحيح."]; if (type === "phone") return validPhone(s) ? [s] : [null, "اكتب رقم صحيح مع رمز الدولة."];
     if ((type === "link" || type === "image") && s) { const u = https(s); return u ? [u] : [null, label + ": الرابط لازم يبدأ بـ https://"]; }
     return [s];
@@ -166,7 +169,7 @@
   function videoLink(v) {
     const u = https(v) && new URL(str(v)); if (!u) return null; const h = u.hostname.replace(/^(www|m)\./, ""); let m;
     if (h === "youtu.be") m = /^\/([\w-]{11})(?:\/|$)/.exec(u.pathname); else if (h === "youtube.com") m = u.pathname === "/watch" ? /^([\w-]{11})$/.exec(u.searchParams.get("v") || "") : /^\/(?:shorts|embed|live)\/([\w-]{11})(?:\/|$)/.exec(u.pathname);
-    if (m) return { kind: "youtube", id: m[1], url: "https://www.youtube.com/watch?v=" + m[1], thumb: "https://i.ytimg.com/vi/" + m[1] + "/hqdefault.jpg" };
+    if (m) return { kind: "youtube", short: /^\/shorts\//.test(u.pathname), id: m[1], url: "https://www.youtube.com/watch?v=" + m[1], thumb: "https://i.ytimg.com/vi/" + m[1] + "/hqdefault.jpg" };
     if (h === "vimeo.com" || h === "player.vimeo.com") { m = /^\/(?:video\/|channels\/[\w-]+\/)?(\d{6,12})(?:\/([0-9a-f]{6,20}))?(?:\/|$)/.exec(u.pathname); if (m) return { kind: "vimeo", id: m[1], url: "https://vimeo.com/" + m[1] + (m[2] ? "/" + m[2] : ""), thumb: "" }; }
     return null;
   }
@@ -176,5 +179,5 @@
     if (x.kind === "youtube") return "https://www.youtube-nocookie.com/embed/" + x.id + "?rel=0&playsinline=1";
     const hash = x.url.split("/")[4]; return "https://player.vimeo.com/video/" + x.id + "?dnt=1&title=0&byline=0&portrait=0" + (hash ? "&h=" + hash : "");
   }
-  root.JD = { embedUrl, ALBUMS, PUB, SITE, siteField, videoLink, ACADEMY, ROLES, STATUS, statuses, canSee, canManage, canBook, EXPERIENCE, SERVICES, DRONES, COURSES, KINDS, TIMES, str, iso, dateText, minutes, overlaps, serviceLabel, validEmail, validPhone, waNumber, ago, normalize, bookingError, bookingPayload, details, svcOf };
+  root.JD = { embedUrl, ALBUMS, ALBUM_AR, SHAPES, PUB, SITE, siteField, videoLink, ACADEMY, ROLES, STATUS, statuses, canSee, canManage, canBook, EXPERIENCE, SERVICES, DRONES, COURSES, KINDS, TIMES, str, iso, dateText, minutes, overlaps, serviceLabel, validEmail, validPhone, waNumber, ago, normalize, bookingError, bookingPayload, details, svcOf };
 })(typeof window === "undefined" ? globalThis : window);
