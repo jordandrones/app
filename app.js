@@ -225,14 +225,14 @@
     let files = null, shown = 12, busy = false;
     const tell = (m, bad) => { say.className = bad ? "err" : "dim"; say.textContent = m; }, fail = (e) => { if (e.status === 401) leave(errText(e)); else tell(errText(e), true); };
     const pic = (f) => { let b = thumbs.get(f.id); if (!b) { thumbs.set(f.id, b = h("span", { class: "thumb" }, null, video && h("i", null, "▶"))); api.drive("thumb", f.id).then(async (r) => { const [t, d] = String(r.thumb).split(","); b.prepend(h("img", { alt: "", src: URL.createObjectURL(new Blob([Uint8Array.from(atob(d), (c) => c.charCodeAt(0))], { type: t.slice(5).split(";")[0] })) })); }).catch(() => {}); } return b; };
-    const why = { size: "أكبر من 50 ميغا", type: "لازم يكون MP4" };
+    const why = { type: "لازم يكون MP4" }, mb = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(1) + " جيجا" : Math.max(0.1, n / 1048576).toFixed(1) + " ميغا";
     const paint = () => {
-      grid.replaceChildren(...(files || []).slice(0, shown).map((f) => h("button", { class: "tile" + (sel.has(f.id) ? " on" : ""), type: "button", "aria-pressed": String(sel.has(f.id)), disabled: busy || !!f.problem, onclick: () => { if (sel.has(f.id)) sel.delete(f.id); else { if (video) sel.clear(); sel.add(f.id); } paint(); } }, pic(f), h("b", { dir: "auto" }, f.name), h("small", null, why[f.problem] || Math.max(0.1, f.size / 1048576).toFixed(1) + " ميغا"))));
+      grid.replaceChildren(...(files || []).slice(0, shown).map((f) => h("button", { class: "tile" + (sel.has(f.id) ? " on" : ""), type: "button", "aria-pressed": String(sel.has(f.id)), disabled: busy || !!f.problem, onclick: () => { if (sel.has(f.id)) sel.delete(f.id); else { if (video) sel.clear(); sel.add(f.id); } paint(); } }, pic(f), h("b", { dir: "auto" }, f.name), h("small", null, why[f.problem] || mb(f.size)))));
       bar.replaceChildren(h("button", { class: "btn2", type: "button", disabled: busy || !sel.size, onclick: take }, video ? "ضيف هالفيديو" : "ضيف " + photos(sel.size)), files && files.length > shown ? h("button", { class: "btn2", type: "button", disabled: busy, onclick: () => { shown += 12; paint(); } }, "كمان") : "", h("button", { class: "btn2", type: "button", disabled: busy, onclick: load }, "حدّث"));
     };
     async function load() {
       files = null; sel.clear(); shown = 12; paint(); tell("عم بنفتح المجلد…");
-      try { files = (await api.drive("list")).files.filter((f) => f.kind === kind); tell(files.length ? (video ? "اختار فيديو واحد. لازم يكون جاهز وأقل من 50 ميغا." : "اختار الصور. الأصلية بتضل خاصة بدرايف.") : (video ? "ما في فيديوهات بالمجلد لسا." : "ما في صور بالمجلد لسا.")); } catch (e) { fail(e); } paint();
+      try { files = (await api.drive("list")).files.filter((f) => f.kind === kind); tell(files.length ? (video ? "اختار فيديو واحد. بيشتغل من درايف مباشرة بأي حجم. نسخة 1080p MP4 بتمشي أنعم على الموبايل." : "اختار الصور. الأصلية بتضل خاصة بدرايف.") : (video ? "ما في فيديوهات بالمجلد لسا." : "ما في صور بالمجلد لسا.")); } catch (e) { fail(e); } paint();
     }
     async function take() {
       const ids = [...sel], got = []; let bad = null; busy = true; paint();
@@ -279,7 +279,7 @@
     const say = h("p", { class: "dim", role: "status" }), done = async (v) => { delete S.forms.video; await loadSite(); S.gal = { tab: v.vertical ? "reels" : "videos" }; toast("انضاف للمعرض"); toGallery(); };
     const extra = (f) => ({ category: f.category, title: f.title, titleAr: f.titleAr, location: f.location, locationAr: f.locationAr });
     const file = picker("+ فيديو من الموبايل", false, "video/mp4,video/quicktime,video/webm", async ([x], input) => {
-      if (x.size > 50 * 1024 * 1024) { say.className = "err"; say.textContent = "الفيديو أكبر من 50 ميغا. ارفعه على يوتيوب أو فيمو وضيف رابطه."; return; }
+      if (x.size > 50 * 1024 * 1024) { say.className = "err"; say.textContent = "الفيديو أكبر من 50 ميغا. حطه بمجلد درايف الخاص واختاره من تحت، بيشتغل بأي حجم."; return; }
       input.disabled = true; say.className = "dim"; say.textContent = "عم بنرفع الفيديو… خلي التطبيق مفتوح.";
       try { const p = await poster(x), v = { vertical: !!(p && p.tall) }; await api.post("/site/gallery", { ...extra(S.forms.video), video: await api.upload(x), src: p ? await api.upload(p) : "", ...(p && v) }); await done(v); } catch (e) { if (e.status === 401) return leave(errText(e)); input.disabled = false; say.className = "err"; say.textContent = errText(e); }
     });
