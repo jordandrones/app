@@ -219,34 +219,42 @@
     findShapes(); paintGallery(); return [tabs, out];
   }
   const toGallery = () => go("site", "gallery");
-  /** Loads the picture the way a visitor would. null = the file is not shared with everyone. */
-  const checkDrive = (id) => new Promise((ok) => { const i = new Image(), t = setTimeout(() => ok(null), 15000); i.referrerPolicy = "no-referrer"; i.onload = () => { clearTimeout(t); ok({ tall: i.naturalHeight > i.naturalWidth }); }; i.onerror = () => { clearTimeout(t); ok(null); }; i.src = J.drivePhoto(id, 400); });
-  /** Photos that stay on Google Drive: paste one link or many. */
-  function drivePicker(onids) {
-    const area = h("textarea", { class: "fld", rows: 3, dir: "ltr", placeholder: "https://drive.google.com/file/d/…", "aria-label": "روابط صور جوجل درايف" }), say = h("p", { class: "dim", role: "status" }, "من درايف: علّم الصور، شاركها مع \"أي شخص لديه الرابط\"، وبعدها انسخ الروابط والصقها كلها هون.");
-    const b = h("button", { class: "btn2", type: "button", onclick: async () => {
-      const links = area.value.split(/[\s,]+/).filter(Boolean), ids = [...new Set(links.map(J.driveId).filter(Boolean))], tell = (m) => { say.className = "err"; say.textContent = m; };
-      if (!ids.length) return tell(links.some((x) => /drive\.google\.com\/.*folder/.test(x)) ? "هاد رابط مجلد. افتح المجلد، علّم الصور، وانسخ روابطها." : "الصق روابط صور من جوجل درايف.");
-      b.disabled = true; say.className = "dim"; say.textContent = "عم بنفحص الصور…"; const seen = await Promise.all(ids.map(checkDrive)), good = ids.filter((_, i) => seen[i]), bad = ids.filter((_, i) => !seen[i]);
-      try { if (good.length) await onids(good); } catch (e) { b.disabled = false; return tell(errText(e)); }
-      b.disabled = false; area.value = bad.map((id) => "https://drive.google.com/file/d/" + id + "/view").join("\n"); if (bad.length) tell(photos(bad.length) + " ما انضافت. شاركها مع \"أي شخص لديه الرابط\" وجرّب مرة تانية."); else { say.className = "dim"; say.textContent = "انضافت " + photos(good.length) + "."; }
-    } }, "ضيف من درايف");
-    return h("details", { class: "card pad" }, h("summary", null, "+ صور من جوجل درايف"), h("div", { class: "stack" }, area, say, b));
+  /** Picks from the private Drive folder. The server copies a light version; the Drive file stays private. */
+  function drivePicker(kind, ontake) {
+    const video = kind === "video", say = h("p", { class: "dim", role: "status" }), grid = h("div", { class: "tiles" }), bar = h("div", { class: "opts" }), sel = new Set(), thumbs = new Map();
+    let files = null, shown = 12, busy = false;
+    const tell = (m, bad) => { say.className = bad ? "err" : "dim"; say.textContent = m; }, fail = (e) => { if (e.status === 401) leave(errText(e)); else tell(errText(e), true); };
+    const pic = (f) => { let b = thumbs.get(f.id); if (!b) { thumbs.set(f.id, b = h("span", { class: "thumb" }, null, video && h("i", null, "▶"))); api.drive("thumb", f.id).then(async (r) => { const [t, d] = String(r.thumb).split(","); b.prepend(h("img", { alt: "", src: URL.createObjectURL(new Blob([Uint8Array.from(atob(d), (c) => c.charCodeAt(0))], { type: t.slice(5).split(";")[0] })) })); }).catch(() => {}); } return b; };
+    const why = { size: "أكبر من 50 ميغا", type: "لازم يكون MP4" };
+    const paint = () => {
+      grid.replaceChildren(...(files || []).slice(0, shown).map((f) => h("button", { class: "tile" + (sel.has(f.id) ? " on" : ""), type: "button", "aria-pressed": String(sel.has(f.id)), disabled: busy || !!f.problem, onclick: () => { if (sel.has(f.id)) sel.delete(f.id); else { if (video) sel.clear(); sel.add(f.id); } paint(); } }, pic(f), h("b", { dir: "auto" }, f.name), h("small", null, why[f.problem] || Math.max(0.1, f.size / 1048576).toFixed(1) + " ميغا"))));
+      bar.replaceChildren(h("button", { class: "btn2", type: "button", disabled: busy || !sel.size, onclick: take }, video ? "ضيف هالفيديو" : "ضيف " + photos(sel.size)), files && files.length > shown ? h("button", { class: "btn2", type: "button", disabled: busy, onclick: () => { shown += 12; paint(); } }, "كمان") : "", h("button", { class: "btn2", type: "button", disabled: busy, onclick: load }, "حدّث"));
+    };
+    async function load() {
+      files = null; sel.clear(); shown = 12; paint(); tell("عم بنفتح المجلد…");
+      try { files = (await api.drive("list")).files.filter((f) => f.kind === kind); tell(files.length ? (video ? "اختار فيديو واحد. لازم يكون جاهز وأقل من 50 ميغا." : "اختار الصور. الأصلية بتضل خاصة بدرايف.") : (video ? "ما في فيديوهات بالمجلد لسا." : "ما في صور بالمجلد لسا.")); } catch (e) { fail(e); } paint();
+    }
+    async function take() {
+      const ids = [...sel], got = []; let bad = null; busy = true; paint();
+      for (const [i, id] of ids.entries()) { tell("عم بننسخ " + (i + 1) + " من " + ids.length + "… خلي التطبيق مفتوح."); try { got.push(await api.drive("take", id)); sel.delete(id); } catch (e) { if (e.status === 401) return leave(errText(e)); bad = e; } }
+      try { if (got.length) await ontake(got); tell(got.length ? "انضاف." : ""); } catch (e) { bad = e; } busy = false; if (bad) { const m = (sel.size ? (video ? "الفيديو ما انضاف. " : photos(sel.size) + " ما انضافت. ") : "") + errText(bad); box.isConnected ? tell(m, true) : toast(m); } paint();
+    }
+    const box = h("details", { class: "card pad" }, h("summary", null, video ? "+ فيديو من مجلد درايف الخاص" : "+ صور من مجلد درايف الخاص"), h("div", { class: "stack" }, say, grid, bar)); box.addEventListener("toggle", () => { if (box.open && !files) load(); }); return box;
   }
   /** Sends photos one by one, last first, so the first one picked ends up first on the website. */
   async function sendPhotos(fs, info, say) {
     let ok = 0; const bad = [];
     for (const [i, x] of fs.slice().reverse().entries()) {
       say.className = "dim"; say.textContent = "عم بنرفع " + (i + 1) + " من " + fs.length + "… خلي التطبيق مفتوح.";
-      try { await api.post("/site/gallery", { ...info, src: x.drive ? J.drivePhoto(x.drive) : await api.upload(await photo(x)) }); ok++; } catch (e) { if (e.status === 401) { leave(errText(e)); return null; } bad.push(errText(e)); }
+      try { await api.post("/site/gallery", { ...info, src: x.src || await api.upload(await photo(x)) }); ok++; } catch (e) { if (e.status === 401) { leave(errText(e)); return null; } bad.push(errText(e)); }
     }
     await loadSite().catch(() => {}); if (ok) toast("انضاف " + photos(ok)); say.className = bad.length ? "err" : "dim"; say.textContent = bad.length ? photos(bad.length) + " ما انرفعت. " + [...new Set(bad)].join(" ") : ""; return { ok, bad: bad.length };
   }
   const albumFields = (F) => [F.inp("album", "اسم الألبوم بالإنجليزي *", { dir: "ltr", placeholder: "Petra" }), F.inp("albumAr", "اسم الألبوم بالعربي", { placeholder: "البترا" }), F.sel("category", "التصنيف", J.ALBUMS.map((c) => [c, catName(c)])), F.inp("location", "المكان بالإنجليزي", { dir: "ltr" }), F.inp("locationAr", "المكان بالعربي")];
   function newAlbum() {
     const files = (S.newFiles ??= []), box = h("div", { class: "imgs" }), say = h("p", { class: "dim", role: "status" });
-    const paint = () => box.replaceChildren(...files.map((f, i) => h("span", { class: "im" }, thumb(f.drive ? J.drivePhoto(f.drive, 400) : (f.url ??= URL.createObjectURL(f))), h("button", { type: "button", "aria-label": "شيل الصورة", onclick: () => { files.splice(i, 1); paint(); } }, "×")))); paint();
-    return [back(() => { delete S.forms.album; S.newFiles = null; toGallery(); }), H1("ألبوم جديد"), form("album", { album: "", albumAr: "", category: J.ALBUMS[0], location: "", locationAr: "" }, "احفظ الألبوم", (F) => [...albumFields(F), h("div", null, h("label", null, "الصور *"), box, picker("+ اختار صور من الموبايل", true, "image/*", (fs) => { files.push(...fs); paint(); })), drivePicker((ids) => { for (const id of ids) if (!files.some((f) => f.drive === id)) files.push({ drive: id }); paint(); }), say], async (f, bad) => {
+    const paint = () => box.replaceChildren(...files.map((f, i) => h("span", { class: "im" }, thumb(f.src || (f.url ??= URL.createObjectURL(f))), h("button", { type: "button", "aria-label": "شيل الصورة", onclick: () => { files.splice(i, 1); paint(); } }, "×")))); paint();
+    return [back(() => { delete S.forms.album; S.newFiles = null; toGallery(); }), H1("ألبوم جديد"), form("album", { album: "", albumAr: "", category: J.ALBUMS[0], location: "", locationAr: "" }, "احفظ الألبوم", (F) => [...albumFields(F), h("div", null, h("label", null, "الصور *"), box, picker("+ اختار صور من الموبايل", true, "image/*", (fs) => { files.push(...fs); paint(); })), drivePicker("photo", (got) => { files.push(...got.map((x) => ({ src: x.src }))); paint(); }), say], async (f, bad) => {
       const name = J.str(f.album); if (!name) return bad("اكتب اسم الألبوم.", "album"); if (albums().some((a) => a.name.toLowerCase() === name.toLowerCase())) return bad("في ألبوم بنفس الاسم. افتحه وضيف عليه، أو اختار اسم تاني.", "album"); if (!files.length) return bad("اختار صورة وحدة على الأقل.");
       const r = await sendPhotos(files, { album: name, albumAr: f.albumAr, titleAr: f.albumAr, category: f.category, location: f.location, locationAr: f.locationAr }, say); if (r && r.ok) { delete S.forms.album; S.newFiles = null; go("site", "gallery", "album:" + name); }
     })];
@@ -263,7 +271,7 @@
       bar.replaceChildren(...(choosing ? [dim(none ? "اضغط على الصور اللي بدك ياها." : "اخترت " + photos(ids.length)), others.length ? mv : "", h("div", { class: "opts" }, h("button", { class: "btn2 del", type: "button", disabled: none, onclick: () => { if (confirm("بدك تحذف " + photos(ids.length) + " من الموقع؟ ما بترجع.")) run({ op: "remove", ids }, "انحذفت " + photos(ids.length)); } }, "احذف"), h("button", { class: "btn2", type: "button", onclick: () => { choosing = false; sel.clear(); paint(); } }, "إلغاء"))] : [h("button", { class: "btn2", type: "button", onclick: () => { choosing = true; paint(); } }, "اختار صور للحذف أو النقل")]));
     }; paint();
     return [back(toGallery), H1(albName(a)), dim([photos(a.photos.length), catName(first.category), info.locationAr || info.location].filter(Boolean).join(" · ")),
-      picker("+ ضيف صور على الألبوم", true, "image/*", async (fs, input) => { input.disabled = true; const r = await sendPhotos(fs, { ...info, titleAr: a.ar }, say); if (r && !r.bad) render(); else input.disabled = false; }), drivePicker(async (ids) => { const r = await sendPhotos(ids.map((drive) => ({ drive })), { ...info, titleAr: a.ar }, say); if (r && !r.bad) render(); }), say, bar, grid,
+      picker("+ ضيف صور على الألبوم", true, "image/*", async (fs, input) => { input.disabled = true; const r = await sendPhotos(fs, { ...info, titleAr: a.ar }, say); if (r && !r.bad) render(); else input.disabled = false; }), drivePicker("photo", async (got) => { const r = await sendPhotos(got.map((x) => ({ src: x.src })), { ...info, titleAr: a.ar }, say); if (r && !r.bad) render(); }), say, bar, grid,
       h("details", { class: "card pad" }, h("summary", null, "تعديل اسم الألبوم ومعلوماته"), form(fid, info, "احفظ التعديل", albumFields, async (f) => { await api.put("/site/album", { name, op: "edit", fields: f }); delete S.forms[fid]; await loadSite(); toast("انحفظ الألبوم"); const n = J.str(f.album); n === name ? render() : location.replace("#/site/gallery/" + encodeURIComponent("album:" + n)); })),
       h("button", { class: "link danger", type: "button", onclick: () => { if (confirm("بدك تحذف ألبوم " + albName(a) + " كامل وفيه " + photos(a.photos.length) + "؟ ما بيرجع.")) run({ op: "delete" }, "انحذف الألبوم"); } }, "احذف الألبوم كامل")];
   }
@@ -275,10 +283,10 @@
       input.disabled = true; say.className = "dim"; say.textContent = "عم بنرفع الفيديو… خلي التطبيق مفتوح.";
       try { const p = await poster(x), v = { vertical: !!(p && p.tall) }; await api.post("/site/gallery", { ...extra(S.forms.video), video: await api.upload(x), src: p ? await api.upload(p) : "", ...(p && v) }); await done(v); } catch (e) { if (e.status === 401) return leave(errText(e)); input.disabled = false; say.className = "err"; say.textContent = errText(e); }
     });
-    return [back(() => { delete S.forms.video; toGallery(); }), H1("فيديو أو ريل جديد"), dim("الفيديو الطولي بيظهر بالريلز لحاله."), form("video", { title: "", titleAr: "", category: J.ALBUMS[0], location: "", locationAr: "", link: "" }, "ضيف الرابط", (F) => [F.inp("title", "العنوان بالإنجليزي", { dir: "ltr" }), F.inp("titleAr", "العنوان بالعربي"), F.sel("category", "التصنيف", J.ALBUMS.map((c) => [c, catName(c)])), F.inp("location", "المكان بالإنجليزي", { dir: "ltr" }), F.inp("locationAr", "المكان بالعربي"), file, say, F.inp("link", "أو رابط يوتيوب / فيمو / جوجل درايف", { type: "url", dir: "ltr", placeholder: "https://…" })], async (f, bad) => {
-      const v = J.videoLink(f.link); if (!v) return bad("الصق رابط فيديو من يوتيوب أو فيمو أو جوجل درايف.", "link");
-      const seen = v.kind === "drive" ? await checkDrive(v.id) : null; if (v.kind === "drive" && !seen) return bad("الزوار ما بيقدروا يفتحوا هالفيديو. شاركه من درايف مع \"أي شخص لديه الرابط\". وإذا رفعته هلأ، استنى درايف يجهّزه.", "link");
-      await api.post("/site/gallery", { ...extra(f), link: f.link, ...(seen && { vertical: seen.tall }) }); await done({ vertical: seen ? seen.tall : v.short });
+    const fromDrive = drivePicker("video", async ([x]) => { const v = { vertical: !!x.vertical }; await api.post("/site/gallery", { ...extra(S.forms.video), video: x.url, src: x.src, ...(x.vertical !== undefined && v) }); await done(v); });
+    return [back(() => { delete S.forms.video; toGallery(); }), H1("فيديو أو ريل جديد"), dim("الفيديو الطولي بيظهر بالريلز لحاله."), form("video", { title: "", titleAr: "", category: J.ALBUMS[0], location: "", locationAr: "", link: "" }, "ضيف الرابط", (F) => [F.inp("title", "العنوان بالإنجليزي", { dir: "ltr" }), F.inp("titleAr", "العنوان بالعربي"), F.sel("category", "التصنيف", J.ALBUMS.map((c) => [c, catName(c)])), F.inp("location", "المكان بالإنجليزي", { dir: "ltr" }), F.inp("locationAr", "المكان بالعربي"), file, fromDrive, say, F.inp("link", "أو رابط يوتيوب / فيمو", { type: "url", dir: "ltr", placeholder: "https://…" })], async (f, bad) => {
+      const v = J.videoLink(f.link); if (!v) return bad("الصق رابط فيديو من يوتيوب أو فيمو.", "link"); if (v.kind === "drive") return bad("رابط درايف بيخلي أي حدا ينزّل الأصلي. حط الفيديو بالمجلد الخاص واختاره من فوق.", "link");
+      await api.post("/site/gallery", { ...extra(f), link: f.link }); await done({ vertical: v.short });
     })];
   }
 
