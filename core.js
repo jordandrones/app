@@ -165,11 +165,20 @@
     if ((type === "link" || type === "image") && s) { const u = https(s); return u ? [u] : [null, label + ": الرابط لازم يبدأ بـ https://"]; }
     return [s];
   }
-  /** YouTube or Vimeo address -> the one safe form we store. */
+  /** The file id inside a Google Drive link, or "". Folder links have none. */
+  function driveId(v) {
+    const u = https(v) && new URL(str(v)); if (!u) return "";
+    const id = u.hostname === "drive.google.com" ? (/^\/(?:a\/[^/]+\/)?file\/(?:u\/\d+\/)?d\/([^/]+)/.exec(u.pathname) || [])[1] || (/^\/(open|uc|thumbnail)$/.test(u.pathname) ? u.searchParams.get("id") : "") : u.hostname === "lh3.googleusercontent.com" ? (/^\/d\/([^/=]+)/.exec(u.pathname) || [])[1] : "";
+    return id && /^[\w-]{20,100}$/.test(id) ? id : "";
+  }
+  const driveKey = (v) => { const k = (/[?&]resourcekey=([\w-]{5,60})(?:[&#]|$)/.exec(str(v)) || [])[1]; return k ? "?resourcekey=" + k : ""; };
+  const drivePhoto = (id, w) => "https://lh3.googleusercontent.com/d/" + id + "=w" + (w || 2000);
+  /** YouTube, Vimeo or Google Drive address -> the one safe form we store. */
   function videoLink(v) {
     const u = https(v) && new URL(str(v)); if (!u) return null; const h = u.hostname.replace(/^(www|m)\./, ""); let m;
     if (h === "youtu.be") m = /^\/([\w-]{11})(?:\/|$)/.exec(u.pathname); else if (h === "youtube.com") m = u.pathname === "/watch" ? /^([\w-]{11})$/.exec(u.searchParams.get("v") || "") : /^\/(?:shorts|embed|live)\/([\w-]{11})(?:\/|$)/.exec(u.pathname);
     if (m) return { kind: "youtube", short: /^\/shorts\//.test(u.pathname), id: m[1], url: "https://www.youtube.com/watch?v=" + m[1], thumb: "https://i.ytimg.com/vi/" + m[1] + "/hqdefault.jpg" };
+    const gd = driveId(v); if (gd && u.hostname === "drive.google.com") return { kind: "drive", id: gd, url: "https://drive.google.com/file/d/" + gd + "/view" + driveKey(v), thumb: drivePhoto(gd, 1200) };
     if (h === "vimeo.com" || h === "player.vimeo.com") { m = /^\/(?:video\/|channels\/[\w-]+\/)?(\d{6,12})(?:\/([0-9a-f]{6,20}))?(?:\/|$)/.exec(u.pathname); if (m) return { kind: "vimeo", id: m[1], url: "https://vimeo.com/" + m[1] + (m[2] ? "/" + m[2] : ""), thumb: "" }; }
     return null;
   }
@@ -177,7 +186,8 @@
   function embedUrl(v) {
     const x = videoLink(v); if (!x) return "";
     if (x.kind === "youtube") return "https://www.youtube-nocookie.com/embed/" + x.id + "?rel=0&playsinline=1";
+    if (x.kind === "drive") return "https://drive.google.com/file/d/" + x.id + "/preview" + driveKey(v);
     const hash = x.url.split("/")[4]; return "https://player.vimeo.com/video/" + x.id + "?dnt=1&title=0&byline=0&portrait=0" + (hash ? "&h=" + hash : "");
   }
-  root.JD = { embedUrl, ALBUMS, ALBUM_AR, SHAPES, PUB, SITE, siteField, videoLink, ACADEMY, ROLES, STATUS, statuses, canSee, canManage, canBook, EXPERIENCE, SERVICES, DRONES, COURSES, KINDS, TIMES, str, iso, dateText, minutes, overlaps, serviceLabel, validEmail, validPhone, waNumber, ago, normalize, bookingError, bookingPayload, details, svcOf };
+  root.JD = { embedUrl, driveId, drivePhoto, ALBUMS, ALBUM_AR, SHAPES, PUB, SITE, siteField, videoLink, ACADEMY, ROLES, STATUS, statuses, canSee, canManage, canBook, EXPERIENCE, SERVICES, DRONES, COURSES, KINDS, TIMES, str, iso, dateText, minutes, overlaps, serviceLabel, validEmail, validPhone, waNumber, ago, normalize, bookingError, bookingPayload, details, svcOf };
 })(typeof window === "undefined" ? globalThis : window);
