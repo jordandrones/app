@@ -32,6 +32,10 @@
   }
   function leave(msg, staff = isStaff()) { epoch++; const p = api.signOut(); S = fresh(); history.replaceState(null, "", msg ? (staff ? "#/login/staff" : "#/login") : "#/home"); render(); if (msg) toast(msg); return p; }
 
+  // The same text sent again after a lost reply carries the same id, so the server keeps it once.
+  const tries = {}, once = (k, f, make) => { const text = JSON.stringify(f); if (!tries[k] || tries[k].text !== text) tries[k] = { text, id: make() }; return tries[k].id; };
+  const secret = () => [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
   const back = (to) => h("button", { class: "link back", type: "button", onclick: to || (() => go("home")) }, icon("back"), "رجوع");
   const H1 = (t) => h("h1", { tabindex: -1 }, t), dim = (t) => h("p", { class: "dim" }, t);
   /** Form helper: keeps typed values across redraws and shows one error next to the button. */
@@ -42,7 +46,7 @@
     const bad = (msg, field) => { err.textContent = msg; err.hidden = false; const el = field && document.getElementById("f-" + field); if (el) { el.setAttribute("aria-invalid", "true"); el.focus(); } };
     return h("form", { class: "grid", novalidate: true, onsubmit: async (ev) => {
       ev.preventDefault(); if (btn.disabled) return; btn.disabled = true; btn.textContent = "لحظة…"; err.hidden = true;
-      try { await onsubmit(f, bad); } catch (e) { if (e.status === 401 && api.signedIn() === false && S.me) return leave(errText(e)); bad(e.code === "network" && id === "book" ? "انقطع الاتصال. شوف حجوزاتك قبل ما تعيد، ممكن يكون انحفظ." : errText(e), e.field); }
+      try { await onsubmit(f, bad); } catch (e) { if (e.status === 401 && api.signedIn() === false && S.me) return leave(errText(e)); if (e.code === "network" && id === "book") load(true); bad(e.code === "network" && (id === "book" || id === "enroll") ? "انقطع الاتصال. اكبس مرة تانية بدون ما تغيّر إشي، والطلب ما رح يتكرر." : errText(e), e.field); }
       finally { btn.disabled = false; btn.textContent = submitText; }
     } }, build(F), err, btn);
   }
@@ -54,13 +58,13 @@
   function login(staff) {
     const done = async () => { S.sent = false; S.forms = {}; history.replaceState(null, "", "#/home"); await load(); render(); };
     if (staff) return [back(), H1("دخول الموظفين"), dim("الإيميل وكلمة السر اللي أعطاك إياهم المدير."), form("pw", { email: S.mail, password: "" }, "تسجيل الدخول", (F) => [F.inp("email", "الإيميل", { type: "email", dir: "ltr", autocomplete: "username" }), F.inp("password", "كلمة السر", { type: "password", dir: "ltr", autocomplete: "current-password" })], async (f, bad) => { if (!J.validEmail(f.email)) return bad("اكتب إيميل صحيح.", "email"); if (!f.password) return bad("اكتب كلمة السر.", "password"); await api.password(f.email.trim(), f.password); await done(); })];
-    if (S.sent) return [back(() => { S.sent = false; render(); }), H1("اكتب الكود"), dim("بعتنالك كود على " + S.mail + "."), form("code", { code: "" }, "دخول", (F) => F.inp("code", "الكود", { inputmode: "numeric", dir: "ltr", autocomplete: "one-time-code", maxlength: 10 }), async (f, bad) => { const c = f.code.replace(/\D/g, ""); if (c.length < 6) return bad("اكتب الكود كامل.", "code"); await api.verifyCode(S.mail, c); await done(); })];
+    if (S.sent) return [back(() => { S.sent = false; render(); }), H1("اكتب الكود"), dim("بعتنالك كود على " + S.mail + "."), form("code", { code: "" }, "دخول", (F) => F.inp("code", "الكود", { inputmode: "numeric", dir: "ltr", autocomplete: "one-time-code", maxlength: 10 }), async (f, bad) => { const c = J.digits(f.code); if (c.length < 6) return bad("اكتب الكود كامل.", "code"); await api.verifyCode(S.mail, c); await done(); })];
     return [back(), H1("ادخل بإيميلك"), dim("بنبعتلك كود على إيميلك. ما في كلمة سر."), form("mail", { email: S.mail }, "ابعت الكود", (F) => F.inp("email", "الإيميل", { type: "email", dir: "ltr", autocomplete: "email" }), async (f, bad) => { if (!J.validEmail(f.email)) return bad("اكتب إيميل صحيح.", "email"); S.mail = f.email.trim().toLowerCase(); await api.sendCode(S.mail); S.sent = true; S.forms.code = null; delete S.forms.code; render(); })];
   }
   function academy() {
     const mine = local("jd-student", []);
     return [back(), H1("التسجيل بالأكاديمية"), dim("بدون حساب. منتواصل معك على هاتفك لتأكيد الموعد والسعر."), mine.length > 0 && h("button", { class: "link", onclick: () => go("student", mine[0]) }, "شوف حالة تسجيلك"),
-      form("enroll", { courseCode: "", name: "", phone: "", experience: "none", message: "" }, "سجّلني", (F) => [F.sel("courseCode", "الدورة *", J.COURSES.map((c) => [c, c]), "اختار دورة…"), F.inp("name", "الاسم *", { autocomplete: "name" }), F.inp("phone", "رقم الهاتف *", { type: "tel", dir: "ltr", placeholder: "07X XXX XXXX", autocomplete: "tel" }), F.sel("experience", "خبرتك", Object.entries(J.EXPERIENCE)), F.area("message", "ملاحظات")], async (f) => { const r = await api.open("/academy/enroll", f); keep("jd-student", [r.token, ...local("jd-student", [])].slice(0, 10)); delete S.forms.enroll; go("student", r.token); })];
+      form("enroll", { courseCode: "", name: "", phone: "", experience: "none", message: "" }, "سجّلني", (F) => [F.sel("courseCode", "الدورة *", J.COURSES.map((c) => [c, c]), "اختار دورة…"), F.inp("name", "الاسم *", { autocomplete: "name" }), F.inp("phone", "رقم الهاتف *", { type: "tel", dir: "ltr", placeholder: "07X XXX XXXX", autocomplete: "tel" }), F.sel("experience", "خبرتك", Object.entries(J.EXPERIENCE)), F.area("message", "ملاحظات")], async (f) => { const r = await api.open("/academy/enroll", { ...f, token: once("enroll", f, secret) }); keep("jd-student", [...new Set([r.token, ...local("jd-student", [])])].slice(0, 10)); delete tries.enroll; delete S.forms.enroll; go("student", r.token); })];
   }
   function student(token) {
     const box = h("div", { class: "card pad" }, dim("لحظة…"));
@@ -92,7 +96,7 @@
     const x = S.items.find((i) => i.id === id); if (!x) return [back(), h("p", { class: "card pad dim" }, S.loaded ? "هالطلب مش موجود." : "عم بنحمّل…"), oops()];
     const dl = h("dl", { class: "card" }, J.details(x).filter(([k]) => isStaff() || k !== "التحقق").map(([k, v, l]) => h("div", null, h("dt", null, k), h("dd", { dir: l ? "ltr" : "auto" }, v))));
     if (!isStaff()) return [back(), H1(x.title), h("p", null, chip(x.status)), dl, dim("منتواصل معك لتأكيد الموعد والسعر. لتعديل الحجز أو إلغائه، احكي معنا.")];
-    const tel = J.str(x.raw.phone).replace(/[^\d+]/g, ""), wa = J.waNumber(x.raw.phone), mail = J.validEmail(x.raw.email) ? J.str(x.raw.email) : "", act = (href, t, out) => href ? h("a", { class: "btn2", href, target: out && "_blank", rel: out && "noopener noreferrer" }, t) : h("span", { class: "btn2 off" }, t);
+    const tel = J.latin(x.raw.phone).replace(/[^\d+]/g, ""), wa = J.waNumber(x.raw.phone), mail = J.validEmail(x.raw.email) ? J.str(x.raw.email) : "", act = (href, t, out) => href ? h("a", { class: "btn2", href, target: out && "_blank", rel: out && "noopener noreferrer" }, t) : h("span", { class: "btn2 off" }, t);
     return [back(() => go("inbox", x.kind)), dim(J.KINDS[x.kind] + "، " + J.ago(x.created)), H1(x.name), h("div", { class: "acts" }, act(tel && "tel:" + tel, "اتصال"), act(wa && "https://wa.me/" + wa, "واتساب", true), act(mail && "mailto:" + encodeURIComponent(mail).replace("%40", "@"), "إيميل")), dl,
       J.canManage(role(), x) ? [h("h2", null, "الحالة"), h("div", { class: "opts" }, J.statuses(x.kind).map((s) => h("button", { class: "btn2", "aria-pressed": String(s === x.status), onclick: async (ev) => { if (s === x.status) return; const all = ev.currentTarget.parentNode.querySelectorAll("button"); all.forEach((b) => { b.disabled = true; }); try { await api.put("/requests/status", { id: x.id, status: s }); x.status = s; toast("انحفظت الحالة: " + J.STATUS[s]); } catch (e) { if (e.status === 401) return leave(errText(e)); toast(errText(e)); } if (route()[0] === "item") render(); } }, J.STATUS[s])))] : h("p", null, chip(x.status))];
   }
@@ -102,7 +106,7 @@
       form("book", { service: opts.length === 1 ? opts[0].v : "", course: "", location: "", droneType: "any", date: "", dateTo: "", time: "", timeTo: "", name: "", phone: "", email: "", note: "" }, staff ? "احفظ الحجز" : "ابعت طلب الحجز", (F) => {
         const s = J.svcOf(F.f.service) || {}, svc = F.sel("service", "الخدمة *", opts.map((x) => [x.v, x.l]), opts.length > 1 && "اختار خدمة…"); svc.querySelector("select").addEventListener("change", () => { render(); document.getElementById("f-service").focus(); });
         return [svc, s.course && F.sel("course", "الدورة *", J.COURSES.map((c) => [c, c]), "اختار دورة…"), s.place && F.inp("location", "الموقع *", { placeholder: "المنطقة أو العنوان" }), s.drone && F.sel("droneType", "نوع الدرون", Object.entries(J.DRONES)), F.inp("date", "من تاريخ *", { type: "date", min: t }, "half"), F.inp("dateTo", "لتاريخ (اختياري)", { type: "date", min: t }, "half"), F.sel("time", "من الساعة *", times, "—", "half"), F.sel("timeTo", "للساعة (اختياري)", times, "—", "half"), F.inp("name", staff ? "اسم الزبون *" : "اسمك *"), F.inp("phone", "رقم الهاتف *", { type: "tel", dir: "ltr", placeholder: "07X XXX XXXX" }), staff && F.inp("email", "الإيميل (اختياري)", { type: "email", dir: "ltr" }), F.area("note", "ملاحظات")];
-      }, async (f, bad) => { const e = J.bookingError(f, [], J.iso(new Date()), !staff); if (e) return bad(e[1], e[0]); const r = await api.post(staff ? "/requests/bookings" : "/my/bookings", f); delete S.forms.book; await load(true); toast(staff ? "انحفظ الحجز" : "وصلنا طلبك"); location.replace("#/item/" + encodeURIComponent(r.id)); })];
+      }, async (f, bad) => { const e = J.bookingError(f, [], J.iso(new Date()), !staff); if (e) return bad(e[1], e[0]); const r = await api.post(staff ? "/requests/bookings" : "/my/bookings", { ...f, requestId: once("book", f, () => crypto.randomUUID()) }); delete tries.book; delete S.forms.book; await load(true); toast(staff ? "انحفظ الحجز" : "وصلنا طلبك"); location.replace("#/item/" + encodeURIComponent(r.id)); })];
   }
   function staffPage() {
     if (role() !== "admin") return [back(), dim("هالصفحة للمدير بس.")];
@@ -201,9 +205,17 @@
   }
   const albName = (a) => a.ar || catName(a.name);
   let paintGallery = null;
+  // Views: shown on the public gallery's videos, once there is at least one.
+  let views = {};
+  const viewsText = (id) => { const n = views[id]; if (!n) return ""; return n === 1 ? "مشاهدة وحدة" : n === 2 ? "مشاهدتين" : n.toLocaleString("en-US") + (n % 100 >= 3 && n % 100 <= 10 ? " مشاهدات" : " مشاهدة"); };
+  const showViews = () => root.querySelectorAll("[data-views]").forEach((e) => { e.textContent = viewsText(e.dataset.views); });
+  const loadViews = () => api.views().then((v) => { views = { ...v, ...views }; showViews(); }, () => {});
+  /** Counts one opening. The same phone counts again only after half an hour. */
+  const countView = (id) => { const now = Date.now(), seen = Object.fromEntries(Object.entries(local("jd-viewed", {})).filter(([, at]) => now - at < 18e5)); if (seen[id]) return; keep("jd-viewed", { ...seen, [id]: now }); api.view(id).then((n) => { views[id] = n; showViews(); }, () => {}); };
   const tile = (x, o = {}) => {
     const reel = isReel(x), v = reel && J.videoLink(x.videoUrl), t = thumb(x.src, !!x.videoUrl); if (v && v.kind === "youtube" && /i\.ytimg\.com/.test(x.src)) t.querySelector("img").src = "https://i.ytimg.com/vi/" + v.id + "/oardefault.jpg";
     if (o.tag) t.append(h("em", null, o.tag));
+    if (o.views) t.append(h("em", { "data-views": x.id }, viewsText(x.id)));
     return h("button", { type: "button", class: "tile" + (reel ? " reel" : x.videoUrl ? " wide" : "") + (o.on ? " on" : ""), "aria-pressed": o.on === undefined ? null : String(o.on), onclick: o.onclick || (() => go("site", "gallery", x.id)) }, t, h("b", null, o.name || galTitle(x)), h("span", { class: "dim" }, o.sub || [J.str(x.locationAr) || J.str(x.location), catName(x.category)].filter(Boolean).join(" · ")), !o.name && x.status !== "published" && h("span", { class: "chip s-cancelled" }, J.PUB[x.status] || x.status));
   };
   function galleryList() {
@@ -297,7 +309,7 @@
     const home = back(() => go("home"));
     if (!S.pub) {
       const box = h("p", { class: "card pad dim" }, "عم بنحمّل…");
-      api.gallery().then((v) => { S.pub = v.filter((x) => x && x.id && x.status === "published" && (x.src || x.videoUrl)); if (route()[0] === "gallery") render(); }, (e) => box.replaceChildren(errText(e), " ", h("button", { class: "link", type: "button", onclick: render }, "جرّب مرة تانية")));
+      api.gallery().then((v) => { S.pub = v.filter((x) => x && x.id && x.status === "published" && (x.src || x.videoUrl)); loadViews(); if (route()[0] === "gallery") render(); }, (e) => box.replaceChildren(errText(e), " ", h("button", { class: "link", type: "button", onclick: render }, "جرّب مرة تانية")));
       return [home, H1("معرض أعمالنا"), box];
     }
     const list = S.pub, as = albums(list), want = h("button", { class: "btn", type: "button", onclick: order }, "اطلب تصوير مثل هذا");
@@ -309,14 +321,14 @@
     }
     if (id) {
       const x = list.find((v) => v.id === id && v.videoUrl); if (!x) return gone;
-      const p = player(x), v = p.querySelector("video"), text = J.str(x.captionAr) || J.str(x.caption); if (v) { v.setAttribute("controlslist", "nodownload noremoteplayback"); v.setAttribute("disablepictureinpicture", ""); } if (isReel(x)) p.classList.add("tall");
-      return [back(() => go("gallery")), lock(p), H1(galTitle(x)), dim([J.str(x.locationAr) || J.str(x.location), catName(x.category)].filter(Boolean).join(" · ")), text && h("p", null, text), want];
+      countView(x.id); const p = player(x), v = p.querySelector("video"), text = J.str(x.captionAr) || J.str(x.caption); if (v) { v.setAttribute("controlslist", "nodownload noremoteplayback"); v.setAttribute("disablepictureinpicture", ""); } if (isReel(x)) p.classList.add("tall");
+      return [back(() => go("gallery")), lock(p), H1(galTitle(x)), dim([J.str(x.locationAr) || J.str(x.location), catName(x.category)].filter(Boolean).join(" · ")), h("p", { class: "dim", "data-views": x.id }, viewsText(x.id)), text && h("p", null, text), want];
     }
     const films = list.filter((x) => !isPhoto(x)).sort((a, b) => b.order - a.order), g = (S.look ??= { tab: "" }), tabs = h("div", { class: "tabs" }), out = lock(h("div", { class: "stack" }));
     paintGallery = () => {
       const reels = films.filter(isReel), videos = films.filter((x) => !isReel(x)), all = [["videos", "فيديوهات", videos.length], ["reels", "ريلز", reels.length], ["albums", "ألبومات", as.length]].filter((x) => x[2]); if (!all.some((x) => x[0] === g.tab)) g.tab = (all[0] || [""])[0];
       tabs.dataset.n = all.length; tabs.hidden = all.length < 2; tabs.replaceChildren(...all.map(([k, l, n]) => h("button", { type: "button", "aria-pressed": String(g.tab === k), onclick: () => { g.tab = k; paintGallery(); } }, l, h("small", null, String(n)))));
-      const open = (x) => ({ onclick: () => go("gallery", x.id) });
+      const open = (x) => ({ views: true, onclick: () => go("gallery", x.id) });
       out.replaceChildren(!all.length ? h("p", { class: "card pad dim" }, "أعمال جديدة قريباً.") : g.tab === "albums" ? h("div", { class: "tiles" }, as.map((a) => tile(a.photos[0], { name: albName(a), sub: photos(a.photos.length), onclick: () => go("gallery", "album:" + a.name) }))) : h("div", { class: "tiles" + (g.tab === "reels" ? " reels" : " one") }, (g.tab === "reels" ? reels : videos).map((x) => tile(x, open(x)))));
     };
     findShapes(list); paintGallery();

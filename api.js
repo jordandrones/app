@@ -1,5 +1,5 @@
 (function () {
-  const C = window.JD_CONFIG, FN = C.supabaseUrl + "/functions/v1/" + C.functionName, KEY = "jd-app-session";
+  const C = window.JD_CONFIG, FN = C.supabaseUrl + "/functions/v1/" + C.functionName, KEY = "jd-app-session", VIEWS = C.supabaseUrl + "/functions/v1/make-server-feb995b4/gallery/view";
   class ApiError extends Error { constructor(status, body) { super(body.error || "failed"); this.status = status; this.code = String(body.error_code || body.error || body.code || "failed"); this.say = body.message && body.error === "invalid" ? body.message : ""; this.field = body.field; } }
   let session = null; try { session = JSON.parse(localStorage.getItem(KEY)); } catch { /* none */ }
   const store = (s) => { session = s; try { s ? localStorage.setItem(KEY, JSON.stringify(s)) : localStorage.removeItem(KEY); } catch { /* private mode */ } };
@@ -34,6 +34,9 @@
     /** The private Drive folder: "list", "thumb" or "take". Copying a video can take a while. */
     drive: (act, id) => user("POST", "/site/drive/" + act, { id }, act === "take" ? 120000 : 30000),
     open: (p, b) => call(FN + p, "POST", b),
+    /** How many times each gallery video was opened, counted together with the website. */
+    views: async () => (await call(VIEWS + "s", "GET")).views || {},
+    view: async (id) => (await call(VIEWS, "POST", { id })).views,
     /** The same public row every website visitor reads. Needs no account and cannot change anything. */
     gallery: async () => { const r = await call(C.supabaseUrl + "/rest/v1/kv_store_feb995b4?key=eq.jd_cms_gallery&select=value", "GET"); const v = Array.isArray(r) && r[0] && r[0].value; return Array.isArray(v) ? v : []; },
   };

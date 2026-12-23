@@ -25,7 +25,9 @@
   for (let t = 360; t <= 1320; t += 30) { const h = Math.floor(t / 60); TIMES.push((h % 12 || 12) + ":" + (t % 60 ? "30" : "00") + " " + (h < 12 ? "AM" : "PM")); }
 
   const str = (v) => (v === null || v === undefined || typeof v === "object" ? "" : String(v).trim());
-  const digits = (v) => str(v).replace(/\D/g, "");
+  /** ٠٧٩ and ۰۷۹ become 079, without the invisible marks that come with pasted numbers. */
+  const latin = (v) => str(v).replace(/[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/g, "").replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) & 15));
+  const digits = (v) => latin(v).replace(/\D/g, "");
   const pad = (n) => String(n).padStart(2, "0");
   const iso = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
   function parseDate(v) {
@@ -47,11 +49,11 @@
     return a1 < b2 && b1 < a2;
   }
   const validEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(str(v));
-  const validPhone = (v) => /^\+?[\d\s()-]+$/.test(str(v)) && digits(v).length >= 9 && digits(v).length <= 15;
+  const validPhone = (v) => /^\+?[\d\s().-]+$/.test(latin(v)) && digits(v).length >= 9 && digits(v).length <= 15;
   /** International digits for wa.me; local Jordanian numbers get 962. */
   function waNumber(v) {
     let d = digits(v); if (!d) return "";
-    if (d.startsWith("00")) d = d.slice(2); else if (/^0\d{8,9}$/.test(d) && !str(v).startsWith("+")) d = "962" + d.slice(1); else if (/^7\d{8}$/.test(d)) d = "962" + d;
+    if (d.startsWith("00")) d = d.slice(2); else if (/^0\d{8,9}$/.test(d) && !latin(v).startsWith("+")) d = "962" + d.slice(1); else if (/^7\d{8}$/.test(d)) d = "962" + d;
     return d.length >= 10 ? d : "";
   }
   function ago(ms, now) {
@@ -84,6 +86,13 @@
     return out.sort((a, b) => b.created - a.created);
   }
   const svcOf = (v) => SERVICES.find((s) => s.v === v);
+  /** Does this booking keep its time from others? One nobody confirmed does not, or a stranger could close the whole calendar. */
+  function holds(x) {
+    if (x.kind !== "booking" || x.status === "cancelled") return false;
+    if (x.status === "confirmed" || x.raw.source === "jd-app-staff") return true;
+    const a = parseDate(x.raw.date), b = parseDate(x.raw.dateTo) || a;
+    return x.raw.verified === true && !!a && (b - a) / 864e5 <= 90;
+  }
   function bookingError(b, existing, todayIso, customer) {
     const s = svcOf(b.service);
     if (!s) return ["service", "اختار الخدمة."];
@@ -97,14 +106,14 @@
     if (!str(b.name)) return ["name", customer ? "اكتب اسمك." : "اكتب اسم الزبون."];
     if (!validPhone(b.phone)) return ["phone", "اكتب رقم هاتف صحيح."];
     if (str(b.email) && !validEmail(b.email)) return ["email", "الإيميل مش صحيح."];
-    const hit = (existing || []).find((x) => x.kind === "booking" && x.status !== "cancelled" && overlaps(x.raw, b));
+    const hit = (existing || []).find((x) => holds(x) && overlaps(x.raw, b));
     if (hit) return ["time", customer ? "هالموعد مش متاح. اختار وقت تاني." : "هالموعد متداخل مع حجز " + hit.name + ". اختار وقت تاني."];
     return null;
   }
   /** Only fields the website's own form sends, plus note and source. */
   function bookingPayload(b) {
     const s = svcOf(b.service), p = {};
-    for (const k of ["service", "date", "dateTo", "time", "timeTo", "name", "phone", "email", "note"]) if (str(b[k])) p[k] = str(b[k]);
+    for (const k of ["service", "date", "dateTo", "time", "timeTo", "name", "phone", "email", "note"]) if (str(b[k])) p[k] = k === "phone" ? latin(b[k]) : str(b[k]);
     if (s.course) p.course = str(b.course);
     if (s.place) p.location = str(b.location);
     if (s.drone) p.droneType = str(b.droneType) || "any";
@@ -189,5 +198,5 @@
     if (x.kind === "drive") return "https://drive.google.com/file/d/" + x.id + "/preview" + driveKey(v);
     const hash = x.url.split("/")[4]; return "https://player.vimeo.com/video/" + x.id + "?dnt=1&title=0&byline=0&portrait=0" + (hash ? "&h=" + hash : "");
   }
-  root.JD = { embedUrl, driveId, drivePhoto, ALBUMS, ALBUM_AR, SHAPES, PUB, SITE, siteField, videoLink, ACADEMY, ROLES, STATUS, statuses, canSee, canManage, canBook, EXPERIENCE, SERVICES, DRONES, COURSES, KINDS, TIMES, str, iso, dateText, minutes, overlaps, serviceLabel, validEmail, validPhone, waNumber, ago, normalize, bookingError, bookingPayload, details, svcOf };
+  root.JD = { latin, digits, holds, embedUrl, driveId, drivePhoto, ALBUMS, ALBUM_AR, SHAPES, PUB, SITE, siteField, videoLink, ACADEMY, ROLES, STATUS, statuses, canSee, canManage, canBook, EXPERIENCE, SERVICES, DRONES, COURSES, KINDS, TIMES, str, iso, dateText, minutes, overlaps, serviceLabel, validEmail, validPhone, waNumber, ago, normalize, bookingError, bookingPayload, details, svcOf };
 })(typeof window === "undefined" ? globalThis : window);
